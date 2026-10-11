@@ -186,6 +186,8 @@ spikeinterface.preprocessing
     .. autofunction:: save_motion_info
     .. autofunction:: decimate
     .. autofunction:: depth_order
+    .. autofunction:: design_fir_bandpass
+    .. autofunction:: design_fir_highpass
     .. autofunction:: detect_bad_channels
     .. autofunction:: detect_and_interpolate_bad_channels
     .. autofunction:: detect_and_remove_bad_channels
@@ -196,6 +198,7 @@ spikeinterface.preprocessing
     .. autofunction:: directional_derivative
     .. autofunction:: drop_page_cache
     .. autofunction:: filter
+    .. autofunction:: fir_filter
     .. autofunction:: gaussian_filter
     .. autofunction:: highpass_filter
     .. autofunction:: highpass_spatial_filter
