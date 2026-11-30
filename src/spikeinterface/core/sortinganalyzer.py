@@ -2915,10 +2915,6 @@ def _get_children_dependencies(extension_name, all_extension_params):
     For this particular example, if we change the "ms_before" parameter of the "waveforms", also the "templates" will
     require recomputation as this parameter is inherited.
 
-    Extension classes have a `depend_on` attribute to declare which class they depend on. For instance "templates"
-    depends on "waveforms"; "waveforms" depends on "random_spikes". This function is going the opposite way: it finds
-    all children, grandchildren etc that depend on a particular extension.
-
     Depending on their parameters, certain extensions depend on different combinations of extensions. E.g. if you're
     computing snrs, then noise_levels has quality_metrics as a child. But if you're just computing firing_rate,
     then it does not. Hence the dependency graph depends on what other extensions are being computed, or are saved
