@@ -2389,7 +2389,7 @@ extension_params={"waveforms":{"ms_before":1.5, "ms_after": "2.5"}}\
             save = False
         extension_class = get_extension_class(extension_name)
 
-        self._delete_children(extension_name, self._get_extensions_params(), verbose=verbose)
+        self._delete_children(extension_name, self._get_extensions_params())
 
         params, job_kwargs = split_job_kwargs(kwargs)
 
@@ -2485,7 +2485,7 @@ extension_params={"waveforms":{"ms_before":1.5, "ms_after": "2.5"}}\
 
         all_extensions_params = {**self._get_extensions_params(), **extensions}
         for extension_name in sorted_extensions.keys():
-            self._delete_children(extension_name, all_extensions_params, verbose=verbose)
+            self._delete_children(extension_name, all_extensions_params)
 
         # Group extensions by pipeline usage, to run them together
         # Extensions whose dependencies (required or optional) include pipeline extensions are run after the pipeline
@@ -2721,44 +2721,38 @@ extension_params={"waveforms":{"ms_before":1.5, "ms_after": "2.5"}}\
                 del root[extension_name]
                 zarr.consolidate_metadata(zarr_root.store)
 
-    def delete_extension(self, extension_name, deleted_parents=None) -> None:
+    def delete_extension(self, extension_name) -> None:
         """
         Delete the extension from the dict and also in the persistent zarr or folder.
-
-        Parameters
-        ----------
-        extension_name : str
-            The extension to delete.
-        deleted_parents : set[str] | None, default: None
-            Names of the recomputed/deleted extensions that trigger this deletion. The extension can use them
-            to keep the part that does not depend on them (see ``AnalyzerExtension.delete()``).
         """
         extension = self.extensions.get(extension_name)
-        if extension is None and deleted_parents is not None:
-            # load it, so that it can check what depends on deleted_parents
-            extension = self.get_extension(extension_name)
         if extension is not None:
             # Call delete() on the loaded instance so it closes any open memmap handles before
             # removing the on-disk files (otherwise rmtree can raise a PermissionError on Windows).
-            if not extension.delete(deleted_parents=deleted_parents):
-                return
+            extension.delete()
         elif self.format != "memory" and not self._read_only:
             self._delete_extension_storage(extension_name)
 
         # remove from dict
         self.extensions.pop(extension_name, None)
 
-    def _delete_children(self, extension_name, all_extension_params, verbose=False) -> None:
+    def _delete_children(self, extension_name, all_extension_params) -> None:
         """
         Delete the children of ``extension_name`` before it is recomputed.
         """
         children = _get_children_dependencies(extension_name, all_extension_params)
         deleted_parents = {extension_name, *children}
+        deleted = []
         for child in children:
-            if self.has_extension(child):
-                if verbose:
-                    print(f"Deleting extension: {child}")
-                self.delete_extension(child, deleted_parents=deleted_parents)
+            extension = self.get_extension(child)
+            if extension is None or extension._remove_dependent_data(deleted_parents):
+                continue
+            self.delete_extension(child)
+            deleted.append(child)
+        if len(deleted) > 0:
+            warnings.warn(
+                f"Deleted extensions {deleted} because they depend on '{extension_name}', which is being recomputed."
+            )
 
     def get_loaded_extension_names(self):
         """
@@ -3661,31 +3655,28 @@ class AnalyzerExtension:
         """
         Delete the extension in a folder (binary or zarr).
         """
-        if self.format == "binary_folder":
-            extension_folder = self._get_binary_extension_folder()
-            if extension_folder.exists():
-                shutil.rmtree(extension_folder)
+        self.sorting_analyzer._delete_extension_storage(self.extension_name)
 
-        elif self.format == "zarr":
-            zarr_root = self.sorting_analyzer._get_zarr_root(mode="r+")
-            if self.extension_name in zarr_root["extensions"]:
-                del zarr_root["extensions"][self.extension_name]
-                zarr.consolidate_metadata(zarr_root.store)
-
-    def delete(self, deleted_parents=None) -> bool:
+    def _remove_dependent_data(self, deleted_parents) -> bool:
         """
-        Delete the extension from the folder or zarr and reset it.
+        Called when parent extensions are recomputed. Subclasses can override this to drop only the
+        data depending on ``deleted_parents`` and keep the rest.
 
         Parameters
         ----------
-        deleted_parents : set[str] | None, default: None
-            Names of the recomputed/deleted extensions that trigger this deletion. Subclasses can override
-            this method to keep the part of the extension that does not depend on them.
+        deleted_parents : set[str]
+            Names of the recomputed/deleted extensions.
 
         Returns
         -------
-        deleted : bool
-            True if the extension was deleted, False if (part of) it was kept.
+        kept : bool
+            True if the extension was kept (possibly pruned), False if it must be deleted.
+        """
+        return False
+
+    def delete(self):
+        """
+        Delete the extension from the folder or zarr and reset it.
         """
         # close any memmap handles onto these files first (e.g. from a lazy load) so the
         # folder/files can actually be removed
@@ -3695,7 +3686,6 @@ class AnalyzerExtension:
         self.params = None
         self.run_info = self._default_run_info_dict()
         self.data = dict()
-        return True
 
     def reset(self):
         """

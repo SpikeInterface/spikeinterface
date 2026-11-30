@@ -1088,22 +1088,22 @@ class BaseMetricExtension(AnalyzerExtension):
                     computed_metric_names.append(m.metric_name)
             return computed_metric_names
 
-    def delete(self, deleted_parents=None) -> bool:
+    def _remove_dependent_data(self, deleted_parents) -> bool:
         """
-        Delete the extension, or only the metrics depending on ``deleted_parents`` if other metrics remain.
+        Drop only the metrics depending on ``deleted_parents``.
 
         Parameters
         ----------
-        deleted_parents : set[str] | None, default: None
-            Names of the recomputed/deleted extensions that trigger this deletion.
+        deleted_parents : set[str]
+            Names of the recomputed/deleted extensions.
 
         Returns
         -------
-        deleted : bool
-            True if the extension was deleted, False if some metrics were kept.
+        kept : bool
+            True if some metrics were kept, False if the extension must be deleted.
         """
-        if not deleted_parents or deleted_parents.intersection(self.get_required_dependencies(**self.params)):
-            return super().delete()
+        if deleted_parents.intersection(self.get_required_dependencies(**self.params)):
+            return False
 
         dropped = [
             metric_name
@@ -1116,9 +1116,9 @@ class BaseMetricExtension(AnalyzerExtension):
         ]
         kept = [m for m in self.params["metric_names"] if m not in dropped]
         if len(kept) == 0:
-            return super().delete()
-        if len(dropped) == 0:
             return False
+        if len(dropped) == 0:
+            return True
 
         self.params["metric_names"] = kept
         self.params["metrics_to_compute"] = [m for m in self.params["metrics_to_compute"] if m not in dropped]
@@ -1132,7 +1132,7 @@ class BaseMetricExtension(AnalyzerExtension):
             f"Removed metrics {dropped} from {self.extension_name} because they depend on recomputed "
             f"extensions. Recompute them with `compute('{self.extension_name}', metric_names={dropped})`."
         )
-        return False
+        return True
 
     @classmethod
     def get_metric_by_name(cls, metric_name):
