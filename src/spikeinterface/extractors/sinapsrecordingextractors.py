@@ -82,7 +82,7 @@ class SinapsResearchPlatformRecordingExtractor(ChannelSliceRecording):
         self.set_channel_gains(gain)
         self.set_channel_offsets(0)
 
-        if (stream_name == "filt") | (stream_name == "raw"):
+        if stream_name != "aux":
             probe = get_sinaps_probe(probe_type)
             if probe is not None:
                 self.set_probe(probe)
@@ -141,10 +141,10 @@ class SinapsResearchPlatformH5RecordingExtractor(BaseRecording):
         self.set_channel_offsets(sinaps_info["offset"])
         self.num_bits = sinaps_info["num_bits"]
 
-        # set probe
-        probe = get_sinaps_probe(sinaps_info["probe_type"])
-        if probe is not None:
-            self.set_probe(probe)
+        if stream_name != "aux":
+            probe = get_sinaps_probe(sinaps_info["probe_type"])
+            if probe is not None:
+                self.set_probe(probe)
 
         self._kwargs = {"file_path": str(Path(file_path).absolute()), "stream_name": stream_name}
 
@@ -382,9 +382,13 @@ def parse_sinaps_h5(file_name: str, stream_name: str) -> dict:
         rf.require_group("Advanced Recording Parameters").require_group("Probe").get("probeType").asstr()[...]
     )
 
-    num_bits = int(
-        np.log2(rf.require_group("Advanced Recording Parameters").require_group("DAQ").get("nbADCLevels")[0])
-    )
+    # ADC depths can be either 12 (original) or 16 bit (processed within acquisition software).
+    # Check based on the first 100 samples of the recording.
+    min_12bit, max_12bit = (-2048, 2047) if np.issubdtype(dtype, np.signedinteger) else (0, 4095)
+    num_bits = 12
+    samples = data[:, :100]
+    if samples.size and (samples.min() < min_12bit or samples.max() > max_12bit):
+        num_bits = 16
 
     sinaps_info = {
         "filehandle": rf,
