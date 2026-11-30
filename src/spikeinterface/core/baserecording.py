@@ -852,6 +852,9 @@ class BaseRecording(BaseExtractor, TimeSeries):
                 - dtype : str, optional
                     The data type to use for saving the recording. If not provided, the recording's dtype
                     will be used.
+                - cache : bool, default: True
+                    Passed to the returned `BinaryFolderRecording`. If False, its traces are read without
+                    keeping them in the OS page cache (see `BinaryRecordingExtractor`).
             * "zarr" format:
                 - folder : str or Path
                     The folder where the Zarr files will be saved.
