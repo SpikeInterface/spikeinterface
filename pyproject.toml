@@ -324,7 +324,7 @@ test-exporters = [{include-group = "test-common"}]
 test-sortingcomponents = [
     {include-group = "test-common"},
     "torch",  # neural network peak detection, motion, matching
-    "medicine-neuro>=1.7",  # "medicine" motion estimation method
+    "medicine-neuro>=1.7,<1.8",  # "medicine" motion estimation method
     "huggingface_hub", # for `test_single_channel_toy_denoiser_in_peak_pipeline`
 ]
 test-generation = [
