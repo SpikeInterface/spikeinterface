@@ -4,6 +4,7 @@ from spikeinterface.core.motion import Motion, ensure_time_bins
 from spikeinterface.preprocessing import get_spatial_interpolation_kernel
 from spikeinterface.preprocessing.basepreprocessor import BasePreprocessor, BasePreprocessorSegment
 from spikeinterface.preprocessing.filter import fix_dtype
+import warnings
 
 
 def compute_peak_displacements(peaks, motion, recording, peak_locations=None):
@@ -321,10 +322,6 @@ class InterpolateMotionRecording(BasePreprocessor):
         Similar to the previous argument: interpolation_time_bin_centers_s will be constructed
         by bins spaced by interpolation_time_bin_size_s. This is ignored if interpolation_time_bin_centers_s
         is supplied.
-    dtype : str or np.dtype, optional
-        Interpolation needs to convert to a floating dtype. If dtype is supplied, that will be used.
-        If the input recording is already floating and dtype=None, then its dtype is used by default.
-        If the input recording is integer, then float32 is used by default.
     **spatial_interpolation_kwargs : dict
         Spatial interpolation kwargs for `interpolate_motion_on_traces`.
 
@@ -348,7 +345,6 @@ class InterpolateMotionRecording(BasePreprocessor):
         interpolation_time_bin_centers_s=None,
         interpolation_time_bin_edges_s=None,
         interpolation_time_bin_size_s=None,
-        dtype=None,
         **spatial_interpolation_kwargs,
     ):
         # assert recording.get_num_segments() == 1, "correct_motion() is only available for single-segment recordings"
@@ -397,13 +393,9 @@ class InterpolateMotionRecording(BasePreprocessor):
         else:
             raise ValueError("Wrong border_mode")
 
-        if dtype is None:
-            if recording.dtype.kind == "f":
-                dtype = recording.dtype
-            elif recording.dtype.kind == "i":
-                dtype = "float32"
-            else:
-                raise ValueError(f"Can't interpolate traces of recording with non-floating dtype={recording.dtype=}.")
+        if recording.get_dtype().kind != "f":
+            recording = recording.astype("float32")
+            warnings.warn("Recording dtype changed to float32.", UserWarning)
 
         dtype_ = fix_dtype(recording, dtype)
         BasePreprocessor.__init__(self, recording, channel_ids=channel_ids, dtype=dtype_)
