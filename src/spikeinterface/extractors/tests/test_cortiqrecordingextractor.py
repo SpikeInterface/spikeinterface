@@ -9,8 +9,6 @@ METADATA_ROWS = {
     "probe_type": "M0001",
     "electrodes_number": "4",
     "user_aux_number": "2",
-    "adc_levels_number": "4096",
-    "dac_voltage_ref [V]": "1.8",
     "bin_data_type [µV]": "int16",
     "cux_data_type [digital levels]": "uint16",
 }
@@ -47,4 +45,5 @@ def test_cortiq_streams(tmp_path, monkeypatch):
 
     recording_aux = read_cortiq(folder_path, stream_name="aux")
     assert recording_aux.get_num_channels() == 2
-    assert np.allclose(recording_aux.get_traces(return_in_uV=True), 2048 * 1.8e6 / 4096)
+    assert np.array_equal(recording_aux.get_traces(), aux)
+    assert not recording_aux.has_scaleable_traces()
