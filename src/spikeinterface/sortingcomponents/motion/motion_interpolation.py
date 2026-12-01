@@ -400,6 +400,8 @@ class InterpolateMotionRecording(BasePreprocessor):
         if dtype is None:
             if recording.dtype.kind == "f":
                 dtype = recording.dtype
+            elif recording.dtype.kind == "i":
+                dtype = "float32"
             else:
                 raise ValueError(f"Can't interpolate traces of recording with non-floating dtype={recording.dtype=}.")
 
