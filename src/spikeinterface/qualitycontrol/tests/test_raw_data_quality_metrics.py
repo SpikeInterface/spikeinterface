@@ -61,7 +61,6 @@ class TestRawDataQualityMetrics:
 
         recordings = {}
         for recording_name, recording_scale in recording_scales.items():
-
             segment_traces = []
             for segment_scale in segment_scales:
                 # One second of sines per chunk, each with a different amplitude.
@@ -84,14 +83,12 @@ class TestRawDataQualityMetrics:
         median_chunk_scale = np.median(chunk_scales)
 
         for recording_name, recording_scale in recording_scales.items():
-
             chunked_metrics = results["chunked_results"][recording_name]
             rolling_rms = results["rolling_rms"][recording_name]
 
             assert np.array_equal(chunked_metrics["channel_ids"], ["a", "b"])
 
             for segment_index, segment_scale in enumerate(segment_scales):
-
                 # Amplitude and RMS per channel for a chunk with scale 1
                 amplitude_uv = CHANNEL_AMPLITUDES * recording_scale * segment_scale * GAIN
                 unit_chunk_rms = amplitude_uv / np.sqrt(2)
@@ -201,7 +198,6 @@ class TestRawDataQualityMetrics:
         blocks_per_window = round(window_size_s / block_size_s)
 
         for segment_index, block_scales in enumerate(block_scales_per_segment):
-
             # The RMS of a window is the root of the mean squared RMS of its blocks
             expected_rms = []
             for first_block in range(0, len(block_scales), blocks_per_window):
