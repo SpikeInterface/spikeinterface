@@ -31,7 +31,7 @@ class BinaryFolderRecording(BinaryRecordingExtractor):
     ----------
     folder_path : str or Path
     cache : bool, default: True
-        If False, traces are read without keeping them in the OS page cache.
+        If False, the traces' memory maps are advised as sequential, so their pages aren't promoted in the OS page cache.
         See `BinaryRecordingExtractor` for details.
 
     Returns

@@ -1,6 +1,4 @@
 import mmap
-import os
-import threading
 import warnings
 from pathlib import Path
 
@@ -45,12 +43,12 @@ class BinaryRecordingExtractor(BaseRecording):
         Path to the binary file containing timestamps for each segment. If None, timestamps are not loaded.
         In a list, an entry is None for a segment without timestamps.
     cache : bool, default: True
-        If True, traces are read through a memory map and stay in the OS page cache, which makes repeated
-        reads of the same data fast. If False, traces are copied into memory with a plain read and dropped
-        from the page cache right after (``posix_fadvise(POSIX_FADV_DONTNEED)``, where available). Use False for
-        recordings larger than the available memory that are read in several full passes (e.g. by spike sorters):
-        their pages would otherwise fill the page cache, which can stall reading under a container
-        memory limit.
+        If True, traces are read through a memory map and cached by the OS as usual: pages read more than once
+        move to the "active" page cache, which makes repeated reads of the same data fast. If False, each chunk's
+        memory map is advised with ``madvise(MADV_SEQUENTIAL)`` (where available): the kernel reads ahead more
+        aggressively and doesn't promote these pages, so they stay cheap to reclaim. Use False for recordings
+        larger than the available memory that are read in several full passes (e.g. by spike sorters): their pages
+        would otherwise fill the active page cache, which can stall reading under a container memory limit.
 
     Notes
     -----
@@ -223,8 +221,6 @@ class BinaryRecordingSegment(BaseRecordingSegment):
         self.file_path = file_path
         self.file = open(self.file_path, "rb")
         self.cache = cache
-        # without os.preadv (Windows), reads share the file position: serialize seek + read
-        self._read_lock = threading.Lock()
         self.bytes_per_sample = self.num_channels * self.dtype.itemsize
         self.data_size_in_bytes = Path(file_path).stat().st_size - file_offset
         self.num_samples = self.data_size_in_bytes // self.bytes_per_sample
@@ -246,8 +242,6 @@ class BinaryRecordingSegment(BaseRecordingSegment):
         end_frame: int | None = None,
         channel_indices: list | None = None,
     ) -> np.ndarray:
-        if not self.cache:
-            return self._get_traces_uncached(start_frame, end_frame, channel_indices)
 
         # Calculate byte offsets for start and end frames
         start_byte = self.file_offset + start_frame * self.bytes_per_sample
@@ -266,6 +260,9 @@ class BinaryRecordingSegment(BaseRecordingSegment):
 
         # Create the mmap object
         memmap_obj = mmap.mmap(self.file.fileno(), length=length, access=mmap.ACCESS_READ, offset=memmap_offset)
+        if not self.cache and hasattr(mmap, "MADV_SEQUENTIAL"):
+            # sequential reads: keep these pages off the active page cache, so they stay cheap to reclaim
+            memmap_obj.madvise(mmap.MADV_SEQUENTIAL)
 
         # Create a numpy array using the mmap object as the buffer
         # Note that the shape must be recalculated based on the new data chunk
@@ -284,39 +281,6 @@ class BinaryRecordingSegment(BaseRecordingSegment):
 
         if self.time_axis == 1:
             traces = traces.T
-
-        if channel_indices is not None:
-            traces = traces[:, channel_indices]
-
-        return traces
-
-    def _get_traces_uncached(self, start_frame, end_frame, channel_indices):
-        num_frames = end_frame - start_frame
-        traces = np.empty(num_frames * self.num_channels, dtype=self.dtype)
-        buffer = memoryview(traces).cast("B")
-        start_byte = self.file_offset + start_frame * self.bytes_per_sample
-        fd = self.file.fileno()
-
-        num_read = 0
-        while num_read < buffer.nbytes:  # a single read can return fewer bytes than requested
-            if hasattr(os, "preadv"):
-                n = os.preadv(fd, [buffer[num_read:]], start_byte + num_read)
-            else:
-                with self._read_lock:
-                    self.file.seek(start_byte + num_read)
-                    n = self.file.readinto(buffer[num_read:])
-            if not n:
-                raise EOFError(f"Unexpected end of file {self.file_path} at byte {start_byte + num_read}")
-            num_read += n
-
-        if hasattr(os, "posix_fadvise"):
-            # drop the pages just read from the page cache
-            os.posix_fadvise(fd, start_byte, buffer.nbytes, os.POSIX_FADV_DONTNEED)
-
-        if self.time_axis == 0:
-            traces = traces.reshape(num_frames, self.num_channels)
-        else:
-            traces = traces.reshape(self.num_channels, num_frames).T
 
         if channel_indices is not None:
             traces = traces[:, channel_indices]

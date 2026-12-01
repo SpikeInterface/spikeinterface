@@ -1,3 +1,4 @@
+import mmap
 import pytest
 import numpy as np
 from pathlib import Path
@@ -199,3 +200,21 @@ def test_save_binary_cache_false(tmp_path):
     saved = recording.save(folder=tmp_path / "binary", cache=False)
     assert saved._recording_segments[0].cache is False
     np.testing.assert_array_equal(saved.get_traces(), recording.get_traces())
+
+
+@pytest.mark.skipif(not hasattr(mmap, "MADV_SEQUENTIAL"), reason="madvise(MADV_SEQUENTIAL) not available")
+@pytest.mark.parametrize("cache", [True, False])
+def test_cache_false_advises_sequential(tmp_path, monkeypatch, cache):
+    advice = []
+
+    class SpyMmap(mmap.mmap):
+        def madvise(self, option, *args):
+            advice.append(option)
+            return super().madvise(option, *args)
+
+    monkeypatch.setattr(mmap, "mmap", SpyMmap)
+    file_path = tmp_path / "traces.raw"
+    np.zeros((1000, 4), dtype="int16").tofile(file_path)
+    rec = BinaryRecordingExtractor(file_path, sampling_frequency=30_000.0, num_channels=4, dtype="int16", cache=cache)
+    rec.get_traces(start_frame=10, end_frame=500)
+    assert advice == ([] if cache else [mmap.MADV_SEQUENTIAL])
