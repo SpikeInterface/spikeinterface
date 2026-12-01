@@ -312,6 +312,8 @@ class BinaryRecordingSegment(BaseRecordingSegment):
         if hasattr(os, "posix_fadvise"):
             # drop the pages just read from the page cache
             os.posix_fadvise(fd, start_byte, buffer.nbytes, os.POSIX_FADV_DONTNEED)
+        # read-only, like the mmap path
+        traces.flags.writeable = False
 
         if self.time_axis == 0:
             traces = traces.reshape(num_frames, self.num_channels)

@@ -187,6 +187,7 @@ def test_cache_false_matches_cache_true(tmp_path, time_axis):
         expected = rec_cached.get_traces(start_frame=start_frame, end_frame=end_frame, channel_ids=ids)
         traces = rec_uncached.get_traces(start_frame=start_frame, end_frame=end_frame, channel_ids=ids)
         np.testing.assert_array_equal(traces, expected)
+        assert traces.flags.writeable == expected.flags.writeable
     np.testing.assert_array_equal(rec_uncached.get_traces(), data)
 
     # the flag survives a dump/load round trip
