@@ -1,4 +1,6 @@
 import mmap
+import pickle
+
 import pytest
 import numpy as np
 from pathlib import Path
@@ -151,60 +153,9 @@ def test_num_chan_backward_compatibility_within_same_version(tmp_path):
     assert loaded_recording.get_num_channels() == num_channels
 
 
-if __name__ == "__main__":
-    test_BinaryRecordingExtractor()
-
-
-@pytest.mark.parametrize("time_axis", [0, 1])
-def test_cache_false_matches_cache_true(tmp_path, time_axis):
-    num_channels = 5
-    num_samples = 3001
-    file_offset = 13
-    dtype = "int16"
-    data = np.random.default_rng(0).integers(-1000, 1000, size=(num_samples, num_channels), dtype=dtype)
-    file_path = tmp_path / "traces.raw"
-    with open(file_path, "wb") as f:
-        f.write(b"\0" * file_offset)
-        f.write((data if time_axis == 0 else data.T.copy()).tobytes())
-
-    kwargs = dict(
-        file_paths=file_path,
-        sampling_frequency=30_000.0,
-        num_channels=num_channels,
-        dtype=dtype,
-        time_axis=time_axis,
-        file_offset=file_offset,
-    )
-    rec_cached = BinaryRecordingExtractor(**kwargs)
-    rec_uncached = BinaryRecordingExtractor(**kwargs, cache=False)
-    assert rec_uncached._kwargs["cache"] is False
-
-    channel_ids = rec_cached.channel_ids[[0, 2, 4]]
-    for start_frame, end_frame, ids in [
-        (None, None, None),
-        (5, 2049, None),
-        (2000, num_samples, channel_ids),
-    ]:
-        expected = rec_cached.get_traces(start_frame=start_frame, end_frame=end_frame, channel_ids=ids)
-        traces = rec_uncached.get_traces(start_frame=start_frame, end_frame=end_frame, channel_ids=ids)
-        np.testing.assert_array_equal(traces, expected)
-    np.testing.assert_array_equal(rec_uncached.get_traces(), data)
-
-    # the flag survives a dump/load round trip
-    rec_loaded = BaseExtractor.from_dict(rec_uncached.to_dict())
-    assert rec_loaded._recording_segments[0].cache is False
-
-
-def test_save_binary_cache_false(tmp_path):
-    recording = MockRecording(num_channels=4, sampling_frequency=10_000.0, durations=[0.5])
-    saved = recording.save(folder=tmp_path / "binary", cache=False)
-    assert saved._recording_segments[0].cache is False
-    np.testing.assert_array_equal(saved.get_traces(), recording.get_traces())
-
-
 @pytest.mark.skipif(not hasattr(mmap, "MADV_SEQUENTIAL"), reason="madvise(MADV_SEQUENTIAL) not available")
-@pytest.mark.parametrize("cache", [True, False])
-def test_cache_false_advises_sequential(tmp_path, monkeypatch, cache):
+@pytest.mark.parametrize("sequential_read", [False, True])
+def test_sequential_read_advises_mmap(tmp_path, monkeypatch, sequential_read):
     advice = []
 
     class SpyMmap(mmap.mmap):
@@ -214,7 +165,22 @@ def test_cache_false_advises_sequential(tmp_path, monkeypatch, cache):
 
     monkeypatch.setattr(mmap, "mmap", SpyMmap)
     file_path = tmp_path / "traces.raw"
-    np.zeros((1000, 4), dtype="int16").tofile(file_path)
-    rec = BinaryRecordingExtractor(file_path, sampling_frequency=30_000.0, num_channels=4, dtype="int16", cache=cache)
-    rec.get_traces(start_frame=10, end_frame=500)
-    assert advice == ([] if cache else [mmap.MADV_SEQUENTIAL])
+    data = np.arange(4000, dtype="int16").reshape(1000, 4)
+    data.tofile(file_path)
+    rec = BinaryRecordingExtractor(
+        file_path, sampling_frequency=30_000.0, num_channels=4, dtype="int16", sequential_read=sequential_read
+    )
+    np.testing.assert_array_equal(rec.get_traces(start_frame=10, end_frame=500), data[10:500])
+    assert advice == ([mmap.MADV_SEQUENTIAL] if sequential_read else [])
+
+
+def test_set_sequential_read_survives_pickling(tmp_path):
+    recording = MockRecording(num_channels=4, sampling_frequency=10_000.0, durations=[0.5])
+    saved = recording.save(folder=tmp_path / "binary")
+    saved.set_sequential_read(True)
+    reloaded = pickle.loads(pickle.dumps(saved))
+    assert all(segment.sequential_read for segment in reloaded._recording_segments)
+
+
+if __name__ == "__main__":
+    test_BinaryRecordingExtractor()
