@@ -183,6 +183,20 @@ class BinaryRecordingExtractor(BaseRecording):
         """
         write_binary_recording(recording, file_paths=file_paths, dtype=dtype, **job_kwargs)
 
+    def set_cache(self, cache: bool = True) -> None:
+        """
+        Set whether traces are read through the OS page cache (see the `cache` parameter).
+
+        Parameters
+        ----------
+        cache : bool, default: True
+            If False, chunks are read with ``os.preadv`` and dropped from the page cache right after.
+        """
+        for segment in self._recording_segments:
+            segment.cache = cache
+        # kept in the kwargs so that it survives to_dict(), pickling and json dumps
+        self._kwargs["cache"] = cache
+
     def is_binary_compatible(self) -> bool:
         return True
 

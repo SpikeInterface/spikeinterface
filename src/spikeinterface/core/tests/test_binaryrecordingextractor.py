@@ -1,3 +1,5 @@
+import pickle
+
 import pytest
 import numpy as np
 from pathlib import Path
@@ -200,3 +202,11 @@ def test_save_binary_cache_false(tmp_path):
     saved = recording.save(folder=tmp_path / "binary", cache=False)
     assert saved._recording_segments[0].cache is False
     np.testing.assert_array_equal(saved.get_traces(), recording.get_traces())
+
+
+def test_set_cache_survives_pickling(tmp_path):
+    recording = MockRecording(num_channels=4, sampling_frequency=10_000.0, durations=[0.5])
+    saved = recording.save(folder=tmp_path / "binary")
+    saved.set_cache(False)
+    reloaded = pickle.loads(pickle.dumps(saved))
+    assert not any(segment.cache for segment in reloaded._recording_segments)
