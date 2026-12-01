@@ -278,7 +278,7 @@ class InterpolateMotionRecording(BasePreprocessor):
     by applying a spatial interpolation on the original traces to estimate their values
     at the positions of the probe's channels after being shifted inversely to the motion.
 
-    To get a Motion object, use `interpolate_motion()`.
+    To get a Motion object, use `compute_motion()`.
 
     By default, each frame is spatially interpolated by the motion at the nearest motion
     estimation time bin -- in other words, the temporal resolution of the motion correction
