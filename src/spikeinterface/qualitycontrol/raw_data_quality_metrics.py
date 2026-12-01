@@ -51,7 +51,8 @@ def raw_data_quality_metrics(
         filter and common median referencing is used.
     first_chunk_time_s :
         The time of the first chunk for non-consecutive uniform sampling used
-        for RMS median, quantiles and PSD computation.
+        for RMS median, quantiles and PSD computation. This is relative to the
+        start of each segment (the segment start time is not taken into account).
     chunk_size_s :
         The size of the chunks for non-consecutive uniform sampling used
         for RMS median, quantiles and PSD computation. Uses the IBLs 1s default.
