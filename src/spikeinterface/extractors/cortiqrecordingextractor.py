@@ -49,15 +49,13 @@ class CortiQRecordingExtractor(BinaryRecordingExtractor):
         dtype = _get_required(metadata, stream["dtype_key"])
         sampling_frequency = float(_get_required(metadata, "sampling_frequency"))
 
-        # data are already stored in uV, aux are ADC levels scaled by the voltage reference
+        # data are already stored in uV
         if stream_name == "data":
             gain_to_uV = 1.0
-        elif "dac_voltage_ref" in metadata:
-            adc_levels = float(_get_required(metadata, "adc_levels_number"))
-            gain_to_uV = float(metadata["dac_voltage_ref"]) * 1e6 / adc_levels
-        else:
-            # earlier 1.0.0 metadata only store the aux factor, in mV per level
-            gain_to_uV = float(_get_required(metadata, "conversion_factor_aux")) * 1e3
+
+        # aux are ADC levels on the 1.8 V auxiliary reference
+        if stream_name == "aux":
+            gain_to_uV = _get_aux_gain_to_uV(metadata)
 
         time_axis = 0
         file_offset = 0
@@ -162,6 +160,16 @@ def _find_metadata_file(folder_path: Path) -> Path:
     if len(metadata_files) != 1:
         raise ValueError(f"Expected one '*_metadata.html' file in {folder_path}, found {len(metadata_files)}")
     return metadata_files[0]
+
+
+def _get_aux_gain_to_uV(metadata: dict) -> float:
+    """Return the aux gain in uV per ADC level."""
+    # 1.0.0 metadata store the reference and the number of levels
+    if "dac_voltage_ref" in metadata:
+        adc_levels = float(_get_required(metadata, "adc_levels_number"))
+        return float(metadata["dac_voltage_ref"]) * 1e6 / adc_levels
+    # 1.0 metadata only store the factor, in mV per level
+    return float(_get_required(metadata, "conversion_factor_aux")) * 1e3
 
 
 def _get_required(metadata: dict, key: str) -> str:
