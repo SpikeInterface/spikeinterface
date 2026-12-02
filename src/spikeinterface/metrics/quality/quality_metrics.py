@@ -87,6 +87,29 @@ class ComputeQualityMetrics(BaseMetricExtension):
             if "mahalanobis" not in self.params["metric_names"]:
                 self.params["metric_names"].append("mahalanobis")
 
+        # handle metric names and parameters change: nn_isolation/nn_noise_overlap merged into nn_advanced
+        nn_legacy_params = {
+            name: self.params["metric_params"].pop(name, None) for name in ("nn_isolation", "nn_noise_overlap")
+        }
+        nn_computed = [name for name in nn_legacy_params if name in self.params["metric_names"]]
+        if "nn_advanced" not in self.params["metric_params"]:
+            # take the parameters of the legacy metrics that were computed, nn_isolation first
+            sources = nn_computed if len(nn_computed) > 0 else list(nn_legacy_params)
+            candidates = [nn_legacy_params[name] for name in sources if nn_legacy_params[name] is not None]
+            if len(nn_computed) == 2 and len(candidates) == 2 and candidates[0] != candidates[1]:
+                warnings.warn(
+                    "Legacy nn_isolation and nn_noise_overlap parameters do not match. nn_advanced takes the "
+                    "nn_isolation parameters; nn_noise_overlap values recomputed later (e.g. after merging units) "
+                    "will use them too.",
+                    stacklevel=2,
+                )
+            if len(candidates) > 0:
+                self.params["metric_params"]["nn_advanced"] = candidates[0]
+        for name in nn_computed:
+            self.params["metric_names"].remove(name)
+        if len(nn_computed) > 0 and "nn_advanced" not in self.params["metric_names"]:
+            self.params["metric_names"].append("nn_advanced")
+
         # handle removal of peak_sign from metrics module
         if "amplitude_cutoff" in self.params["metric_names"]:
             if "peak_sign" in self.params["metric_params"]["amplitude_cutoff"]:
