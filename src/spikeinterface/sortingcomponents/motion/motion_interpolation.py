@@ -397,7 +397,7 @@ class InterpolateMotionRecording(BasePreprocessor):
             recording = recording.astype("float32")
             warnings.warn("Recording dtype changed to float32.", UserWarning)
 
-        dtype_ = fix_dtype(recording, dtype)
+        dtype_ = fix_dtype(recording, None)
         BasePreprocessor.__init__(self, recording, channel_ids=channel_ids, dtype=dtype_)
 
         if border_mode == "remove_channels":
