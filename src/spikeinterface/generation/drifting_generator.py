@@ -24,7 +24,7 @@ from spikeinterface.core.generate import (
     _ensure_unit_params,
 )
 from .drift_tools import DriftingTemplates, make_linear_displacement, InjectDriftingTemplatesRecording
-from spikeinterface.core.generate import InjectTemplatesRecording
+from spikeinterface.core.generate import InjectTemplatesRecording, setup_inject_templates_recording
 from .noise_tools import generate_noise
 from probeinterface import Probe
 
@@ -635,6 +635,7 @@ def generate_drifting_recording(
 
     static_recording.name = "StaticGroundTruthRecording"
     sorting.name = "GroundTruthSorting"
+    setup_inject_templates_recording(static_recording, probe)
 
     if not static_only:
         drifting_recording = InjectDriftingTemplatesRecording(
