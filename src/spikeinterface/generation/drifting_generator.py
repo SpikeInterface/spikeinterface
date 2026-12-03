@@ -23,7 +23,8 @@ from spikeinterface.core.generate import (
     synthesize_amplitude_factor,
     _ensure_unit_params,
 )
-from .drift_tools import DriftingTemplates, make_linear_displacement, InjectDriftingTemplatesRecording, InjectTemplatesRecording
+from .drift_tools import DriftingTemplates, make_linear_displacement, InjectDriftingTemplatesRecording
+from spikeinterface.core.generate import InjectTemplatesRecording
 from .noise_tools import generate_noise
 from probeinterface import Probe
 
@@ -623,10 +624,12 @@ def generate_drifting_recording(
         seed=seed,
     )
 
+    print(templates)
     static_recording = InjectTemplatesRecording(
         sorting=sorting,
         parent_recording=noise,
-        drifting_templates=templates,
+        templates=templates.templates_array,
+        nbefore=templates.nbefore,
         num_samples=[int(duration * sampling_frequency)],
         amplitude_factor=amplitude_factor,
     )
