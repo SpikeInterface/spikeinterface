@@ -589,7 +589,6 @@ def generate_drifting_recording(
     if not static_only:
         drifting_templates = DriftingTemplates.from_static_templates(templates)
 
-
     sorting.set_property("gt_unit_locations", unit_locations)
 
     distances = np.linalg.norm(unit_locations[:, np.newaxis, :2] - channel_locations[np.newaxis, :, :], axis=2)
@@ -633,7 +632,7 @@ def generate_drifting_recording(
         num_samples=[int(duration * sampling_frequency)],
         amplitude_factor=amplitude_factor,
     )
-    
+
     static_recording.name = "StaticGroundTruthRecording"
     sorting.name = "GroundTruthSorting"
 
@@ -654,14 +653,12 @@ def generate_drifting_recording(
 
     if extra_outputs:
         extra_infos = dict(
-            unit_locations=unit_locations,
-            templates=templates,
-            generate_templates_kwargs=generate_templates_kwargs
+            unit_locations=unit_locations, templates=templates, generate_templates_kwargs=generate_templates_kwargs
         )
         if not static_only:
-            extra_infos["displacement_vectors"]=displacement_vectors
-            extra_infos["displacement_sampling_frequency"]=displacement_sampling_frequency
-            extra_infos["displacement_unit_factor"]=displacement_unit_factor
+            extra_infos["displacement_vectors"] = displacement_vectors
+            extra_infos["displacement_sampling_frequency"] = displacement_sampling_frequency
+            extra_infos["displacement_unit_factor"] = displacement_unit_factor
         return static_recording, drifting_recording, sorting, extra_infos
     else:
         return static_recording, drifting_recording, sorting
