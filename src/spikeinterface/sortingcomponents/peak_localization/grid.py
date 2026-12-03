@@ -92,8 +92,8 @@ class LocalizeGridConvolution(LocalizeBase):
                 peak_sign = "pos"
             elif peak_sign == "pos":
                 assert prototype[self.nbefore] > 0, "Prototype should have a positive peak"
-            self.prototype = prototype        
-        
+            self.prototype = prototype
+
         self.prototype_peak_sign = np.sign(prototype[self.nbefore])
         self.prototype = self.prototype[:, np.newaxis]
 
@@ -140,7 +140,7 @@ class LocalizeGridConvolution(LocalizeBase):
             channel_mask = np.sum(self.weights_sparsity_mask[:, :, nearest_mask], axis=(0, 2)) > 0
             sub_w = self.weights[:, channel_mask, :][:, :, nearest_mask]
             if self.peak_sign == "both":
-                peaks_signs = np.sign(peaks[idx]['amplitude']) * self.prototype_peak_sign
+                peaks_signs = np.sign(peaks[idx]["amplitude"]) * self.prototype_peak_sign
                 peaks_signs = peaks_signs[:, np.newaxis, np.newaxis]
                 global_products = (waveforms[idx][:, :, channel_mask] * self.prototype * peaks_signs).sum(axis=1)
             else:
