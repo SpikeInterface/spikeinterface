@@ -4,7 +4,7 @@ import numpy as np
 
 from spikeinterface.core import BaseRecording
 from spikeinterface.core.base import base_period_dtype
-from spikeinterface.core.core_tools import define_function_handling_dict_from_class
+from spikeinterface.core.core_tools import define_function_handling_dict_from_class, _ensure_seed
 from spikeinterface.core.job_tools import fix_job_kwargs
 from spikeinterface.core.recording_tools import get_random_data_chunks
 from spikeinterface.core.node_pipeline import PeakDetector, run_node_pipeline, PipelineNode
@@ -125,6 +125,15 @@ class _DetectSaturation(PipelineNode):
             self.diff_threshold_unscaled = diff_threshold_uV / self.gain
         else:
             self.diff_threshold_unscaled = None
+
+        self._kwargs.update(
+            dict(
+                saturation_threshold_uV=saturation_threshold_uV,
+                diff_threshold_uV=diff_threshold_uV,
+                proportion=proportion,
+                signed=signed,
+            )
+        )
 
     def get_margin(self) -> int:
         """Return the number of margin samples required on each side of a chunk."""
@@ -424,9 +433,13 @@ class _DetectThresholdCrossing(PeakDetector):
             ``"front"`` (``True`` for rising edge, ``False`` for falling edge).
         """
         z = np.median((traces - self.medians) / self.abs_thresholds, axis=1)
-        threshold_mask = np.diff((z > 1) != 0, axis=0)
+        above_threshold = z > 1
 
-        indices = np.flatnonzero(threshold_mask)
+        # the chunk is treated as self-contained: the signal is considered below threshold before the
+        # first and after the last sample. This guarantees that crossings always come in
+        # (rising, falling) pairs, even when a period straddles a chunk boundary. Such a period is
+        # emitted as two adjacent periods, which are merged back by `_collapse_events`.
+        indices = np.flatnonzero(np.diff(above_threshold, prepend=False, append=False))
         threshold_crossings = np.zeros(indices.size, dtype=self._dtype)
         threshold_crossings["sample_index"] = indices
         threshold_crossings["segment_index"] = segment_index
@@ -658,9 +671,9 @@ def detect_artifact_periods(
             Array with dtype ``artifact_dtype`` describing each detected artifact
             period.
     """
-    assert (
-        method in _method_to_function
-    ), f"Method {method} not recognized. Valid methods are: {_method_to_function.keys()}"
+    assert method in _method_to_function, (
+        f"Method {method} not recognized. Valid methods are: {_method_to_function.keys()}"
+    )
     if method_kwargs is None:
         method_kwargs = dict()
 
@@ -682,7 +695,7 @@ class DetectAndRemoveArtifactsRecording(SilencedPeriodsRecording):
         Available methods:
 
         * ``"envelope"``: detects artifacts as threshold crossings of a low-pass-filtered, rectified
-          channel envelope.
+            channel envelope.
         * ``"saturation"``: detects amplifier saturation events by a voltage threshold and/or a derivative threshold.
 
 
@@ -722,13 +735,13 @@ class DetectAndRemoveArtifactsRecording(SilencedPeriodsRecording):
             - "noise": The periods are filled with a gaussion noise that has the
                     same variance that the one in the recordings, on a per channel
                     basis
-            - "apodization": The periods zeroed, but are apodized with a cosine taper (using `apodization_samples`)
-        apodization_samples : int, default: 7
+            - "apodization": The periods zeroed, but are apodized with a cosine taper (using `apodization`)
+        apodization : int, default: 7
             The factor used for the cosine taper when mode is "apodization". Higher values create a wider taper.
         seed : int | None, default: None
             Random seed, if applicable. When ``method="envelope"``, used for chunk
             subsampling. When ``mode="noise"``, for the noise used to fill the
-            silenced periods.
+            silenced periods. If None, a seed is drawn and stored with the recording.
         artifact_periods : np.ndarray | None, default: None
             Optionally, pre-computed artifact periods can be passed directly to the constructor to skip the
             detection step. If ``None``, artifact periods are detected on the fly using the specified method
@@ -747,6 +760,7 @@ class DetectAndRemoveArtifactsRecording(SilencedPeriodsRecording):
         seed: int | None = None,
         artifact_periods=None,
     ) -> None:
+        seed = _ensure_seed(seed)
         if artifact_periods is not None:
             artifact_periods = artifact_periods
         else:
@@ -765,9 +779,9 @@ class DetectAndRemoveArtifactsRecording(SilencedPeriodsRecording):
             recording,
             periods=artifact_periods,
             mode=mode,
-            noise_levels_kwargs=noise_levels_kwargs,
             seed=seed,
-            apodization=apodization,
+            apodization_samples=apodization,
+            **(noise_levels_kwargs or {}),
         )
 
         self._kwargs = dict(

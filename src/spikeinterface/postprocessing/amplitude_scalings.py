@@ -1,3 +1,5 @@
+import importlib.util
+
 import numpy as np
 
 from spikeinterface.core import ChannelSparsity
@@ -7,6 +9,8 @@ from spikeinterface.core.sortinganalyzer import register_result_extension
 from spikeinterface.core.analyzer_extension_core import BaseSpikeVectorExtension
 
 from spikeinterface.core.node_pipeline import SpikeRetriever, PipelineNode, find_parent_of_type
+
+HAVE_NUMBA = importlib.util.find_spec("numba") is not None
 
 
 class ComputeAmplitudeScalings(BaseSpikeVectorExtension):
@@ -89,21 +93,19 @@ class ComputeAmplitudeScalings(BaseSpikeVectorExtension):
         # if ms_before / ms_after are set in params then the original templates are shorten
         if self.params["ms_before"] is not None:
             cut_out_before = ms_to_samples(self.params["ms_before"], self.sorting_analyzer.sampling_frequency)
-            assert (
-                cut_out_before <= nbefore
-            ), f"`ms_before` must be smaller than `ms_before` used in ComputeTemplates: {nbefore}"
+            assert cut_out_before <= nbefore, (
+                f"`ms_before` must be smaller than `ms_before` used in ComputeTemplates: {nbefore}"
+            )
         else:
             cut_out_before = nbefore
 
         if self.params["ms_after"] is not None:
             cut_out_after = ms_to_samples(self.params["ms_after"], self.sorting_analyzer.sampling_frequency)
-            assert (
-                cut_out_after <= nafter
-            ), f"`ms_after` must be smaller than `ms_after` used in templates: {templates_ext.params['ms_after']}"
+            assert cut_out_after <= nafter, (
+                f"`ms_after` must be smaller than `ms_after` used in templates: {templates_ext.params['ms_after']}"
+            )
         else:
             cut_out_after = nafter
-
-        extremum_channels_indices = self.sorting_analyzer.get_main_channels(outputs="index", with_dict=True)
 
         # collisions
         handle_collisions = self.params["handle_collisions"]
@@ -116,9 +118,9 @@ class ComputeAmplitudeScalings(BaseSpikeVectorExtension):
             sparsity = self.params["sparsity"]
             # assert provided sparsity is sparser than the one in the waveform extractor
             waveform_sparsity = self.sorting_analyzer.sparsity
-            assert np.all(
-                np.sum(waveform_sparsity.mask, 1) - np.sum(sparsity.mask, 1) > 0
-            ), "The provided sparsity needs to be sparser than the one in the waveform extractor!"
+            assert np.all(np.sum(waveform_sparsity.mask, 1) - np.sum(sparsity.mask, 1) > 0), (
+                "The provided sparsity needs to be sparser than the one in the waveform extractor!"
+            )
         elif not self.sorting_analyzer.is_sparse() and self.params["sparsity"] is not None:
             sparsity = self.params["sparsity"]
         else:
@@ -178,31 +180,35 @@ class AmplitudeScalingNode(PipelineNode):
         PipelineNode.__init__(self, recording, parents=parents, return_output=return_output)
         self.return_in_uV = return_in_uV
         if return_in_uV and recording.has_scaleable_traces():
-            self._dtype = np.float32
             self._gains = recording.get_channel_gains()
             self._offsets = recording.get_channel_offsets()
         else:
-            self._dtype = recording.get_dtype()
             self._gains = None
             self._offsets = None
+        self._dtype = np.float32
         spike_retriever = find_parent_of_type(parents, SpikeRetriever)
-        assert isinstance(
-            spike_retriever, SpikeRetriever
-        ), "SpikeAmplitudeNode needs a single SpikeRetriever as a parent"
+        assert isinstance(spike_retriever, SpikeRetriever), (
+            "SpikeAmplitudeNode needs a single SpikeRetriever as a parent"
+        )
         assert spike_retriever.include_spikes_in_margin, "Need SpikeRetriever with include_spikes_in_margin=True"
         if not handle_collisions:
             self._margin = max(nbefore, nafter)
+            overlap_matrix = None
         else:
             # in this case we extend the margin to be able to get with collisions outside the chunk
             margin_waveforms = max(nbefore, nafter)
             max_margin_collisions = delta_collision_samples + margin_waveforms
             self._margin = max_margin_collisions
+            # sparsity_mask is fixed for the node's lifetime, so the unit-pair overlap matrix
+            # is computed once here instead of once per chunk inside compute()/find_collisions.
+            overlap_matrix = _unit_pair_overlap_matrix(sparsity_mask)
 
         # for some edge cases a template can be zero, leading to problems later
         template_is_zero = [np.all(template == 0) for template in all_templates]
 
         self._all_templates = all_templates
         self._sparsity_mask = sparsity_mask
+        self._overlap_matrix = overlap_matrix
         self._nbefore = nbefore
         self._nafter = nafter
         self._cut_out_before = cut_out_before
@@ -210,6 +216,14 @@ class AmplitudeScalingNode(PipelineNode):
         self._handle_collisions = handle_collisions
         self._delta_collision_samples = delta_collision_samples
         self._template_is_zero = template_is_zero
+        # the kernel sums over sparse channels only, so it needs templates that are zero outside them; otherwise,
+        # as with a sparsity sparser than the templates, the numpy path runs
+        self._use_numba = HAVE_NUMBA and not np.any((all_templates != 0) & ~sparsity_mask[:, np.newaxis, :])
+        if self._use_numba:
+            self._cut_templates = np.ascontiguousarray(
+                all_templates[:, nbefore - cut_out_before : nbefore + cut_out_after]
+            )
+            self._sparse_channels = _channel_lists(sparsity_mask)
 
         self._kwargs.update(
             all_templates=all_templates,
@@ -228,10 +242,13 @@ class AmplitudeScalingNode(PipelineNode):
         return self._dtype
 
     def compute(self, traces, peaks):
+        if self._use_numba:
+            return self._compute_numba(traces, peaks)
         gains = self._gains
         offsets = self._offsets
         all_templates = self._all_templates
         sparsity_mask = self._sparsity_mask
+        overlap_matrix = self._overlap_matrix
         nbefore = self._nbefore
         cut_out_before = self._cut_out_before
         cut_out_after = self._cut_out_after
@@ -255,14 +272,14 @@ class AmplitudeScalingNode(PipelineNode):
                 local_spikes,
                 local_spikes_within_margin,
                 delta_collision_samples,
-                sparsity_mask,
+                overlap_matrix,
                 local_spike_indices,
             )
         else:
             collisions = {}
 
         # compute the scaling for each spike
-        scalings = np.zeros(len(local_spikes), dtype=float)
+        scalings = np.zeros(len(local_spikes), dtype=self._dtype)
         spike_collision_mask = np.zeros(len(local_spikes), dtype=bool)
 
         for spike_index, spike in enumerate(local_spikes):
@@ -319,35 +336,117 @@ class AmplitudeScalingNode(PipelineNode):
         # TODO: switch to collision mask and return that (to use concatenation)
         return (scalings, spike_collision_mask)
 
+    def _compute_numba(self, traces, peaks):
+        from ._amplitude_scalings_numba import compute_scalings
+
+        if self._gains is None:
+            gains = offsets = np.zeros(0, dtype=np.float32)
+            # numba reads neither float16 nor non-native byte order; both convert exactly
+            if traces.dtype == np.float16:
+                traces = traces.astype(np.float32)
+            elif not traces.dtype.isnative:
+                traces = traces.astype(traces.dtype.newbyteorder("="))
+        else:
+            # the numpy path scales float32 traces, so the product keeps float32 or the gains' wider dtype
+            dtype = np.result_type(np.float32, self._gains.dtype)
+            gains, offsets = self._gains.astype(dtype), self._offsets.astype(dtype)
+            traces = traces.astype(np.float32, copy=False)
+        if self._handle_collisions:
+            overlap_matrix, delta_collision_samples = self._overlap_matrix, self._delta_collision_samples
+        else:
+            overlap_matrix, delta_collision_samples = np.zeros((1, 1), dtype=bool), -1
+        local_spike_indices = np.flatnonzero(~peaks["in_margin"])
+        scalings, spike_collision_mask, needs_numpy_fit = compute_scalings(
+            traces,
+            gains,
+            offsets,
+            peaks["sample_index"],
+            peaks["unit_index"],
+            local_spike_indices,
+            overlap_matrix,
+            delta_collision_samples,
+            self._cut_templates,
+            self._sparsity_mask,
+            *self._sparse_channels,
+            np.asarray(self._template_is_zero),
+            self._cut_out_before,
+        )
+        # the kernel leaves two kinds of spike to the numpy path: collisions whose traces are not finite or whose fit
+        # is ill-conditioned, and spikes with a constant, non-zero template, whose slope linregress decides
+        refit = np.flatnonzero(needs_numpy_fit)
+        refit_collisions = refit[spike_collision_mask[refit]]
+        if refit_collisions.size > 0:
+            collisions = find_collisions(
+                peaks[local_spike_indices[refit_collisions]],
+                peaks,
+                self._delta_collision_samples,
+                self._overlap_matrix,
+                local_spike_indices[refit_collisions],
+            )
+            for i, collision in collisions.items():
+                scalings[refit_collisions[i]] = fit_collision(
+                    collision,
+                    traces,
+                    self._nbefore,
+                    self._all_templates,
+                    self._sparsity_mask,
+                    self._cut_out_before,
+                    self._cut_out_after,
+                    self._gains,
+                    self._offsets,
+                )[0]
+        for spike_index in refit[~spike_collision_mask[refit]]:
+            spike = peaks[local_spike_indices[spike_index]]
+            (sparse_indices,) = np.nonzero(self._sparsity_mask[spike["unit_index"]])
+            start = max(0, spike["sample_index"] - self._cut_out_before)
+            stop = min(traces.shape[0], spike["sample_index"] + self._cut_out_after)
+            first = self._nbefore - (spike["sample_index"] - start)
+            template = self._all_templates[spike["unit_index"]][first : first + stop - start, sparse_indices]
+            local_waveform = traces[start:stop, sparse_indices]
+            if self._gains is not None:
+                local_waveform = local_waveform * gains[sparse_indices] + offsets[sparse_indices]
+            scalings[spike_index] = _ordinary_scaling_slope(template, local_waveform)
+        return scalings.astype(self._dtype), spike_collision_mask
+
     def get_margin(self):
         return self._margin
 
 
+def _channel_lists(mask):
+    """The channels of each row of ``mask``, as ``lists[starts[u] : starts[u + 1]]``."""
+    starts = np.concatenate([[0], np.cumsum(mask.sum(axis=1))])
+    return starts, np.flatnonzero(mask) % mask.shape[1]
+
+
 ### Collision handling ###
-def _are_units_spatially_overlapping(sparsity_mask, i, j):
+def _unit_pair_overlap_matrix(sparsity_mask):
     """
-    Returns True if the unit indices i and j are
-    spatially overlapping, False otherwise
+    Precompute, once, whether every pair of units shares at least one channel.
+
+    Unit-pair spatial overlap is a fixed fact of `sparsity_mask` alone: there are only
+    `num_units ** 2` possible (i, j) answers, independent of which spikes are being compared.
+    `find_collisions` looks this up once per temporally-overlapping spike-pair candidate
+    (millions of times on a realistic recording), so computing it here with one matrix
+    multiplication instead of a fresh `np.any(sparsity_mask[i] & sparsity_mask[j])` per lookup
+    removes an O(num_channels) recomputation of an already-known answer.
 
     Parameters
     ----------
-    sparsity_mask: boolean mask
+    sparsity_mask : boolean mask
         A num_units x num_channels boolean array indicating whether
         the unit is represented on the channel.
-    i: int
-        The first unit index
-    j: int
-        The second unit index
 
     Returns
     -------
-    bool
-        True if the units i and j are spatially overlapping, False otherwise
+    np.ndarray
+        A num_units x num_units boolean array where entry (i, j) is True if units i and j
+        are spatially overlapping, False otherwise.
     """
-    if np.any(sparsity_mask[i] & sparsity_mask[j]):
-        return True
-    else:
-        return False
+    # int32 avoids any risk of the dot-product overflowing (it accumulates at most num_channels
+    # per entry, far below the int32 range) while staying far cheaper than a bool broadcast that
+    # would materialize a full num_units x num_units x num_channels intermediate array.
+    sparsity_mask_int = np.asarray(sparsity_mask, dtype=np.int32)
+    return (sparsity_mask_int @ sparsity_mask_int.T) > 0
 
 
 def _ordinary_scaling_slope(template, local_waveform):
@@ -387,7 +486,7 @@ def _ordinary_scaling_slope(template, local_waveform):
     return covariance / template_variance
 
 
-def find_collisions(spikes, spikes_within_margin, delta_collision_samples, sparsity_mask, spike_indices):
+def find_collisions(spikes, spikes_within_margin, delta_collision_samples, overlap_matrix, spike_indices):
     """
     Finds the collisions between spikes.
 
@@ -415,9 +514,12 @@ def find_collisions(spikes, spikes_within_margin, delta_collision_samples, spars
         another spike within a given margin
     delta_collision_samples: int
         The maximum number of samples between two spikes to consider them as overlapping
-    sparsity_mask: boolean mask
-        A num_units x num_channels boolean array indicating whether
-        the unit is represented on the channel.
+    overlap_matrix : np.ndarray
+        A num_units x num_units boolean array, as returned by `_unit_pair_overlap_matrix`,
+        where entry (i, j) is True if units i and j are spatially overlapping. Callers that
+        run this once per chunk (like `AmplitudeScalingNode.compute`) should precompute it
+        once from `sparsity_mask` and reuse it, since spatial overlap is a fixed fact of the
+        sparsity mask, not of the spikes being compared.
     spike_indices : np.ndarray
         The indices of `spikes` in `spikes_within_margin`. Providing these indices avoids
         searching `spikes_within_margin` once for every spike.
@@ -428,7 +530,8 @@ def find_collisions(spikes, spikes_within_margin, delta_collision_samples, spars
         A dictionary with collisions. The key is the index of the spike with collision, the value is an
         array of overlapping spikes, including the spike itself at position 0.
     """
-    # TODO: refactor to speed-up
+    spikes_within_margin_unit_index = spikes_within_margin["unit_index"]
+
     collision_spikes_dict = {}
     for spike_index, (spike, spike_index_within_margin) in enumerate(zip(spikes, spike_indices, strict=True)):
         # find the spikes that fall within a temporal window around the spike peak
@@ -451,19 +554,16 @@ def find_collisions(spikes, spikes_within_margin, delta_collision_samples, spars
             (pre_possible_consecutive_spike_indices, post_possible_consecutive_spike_indices)
         )
 
-        # Build the collusion_spikes_dict including only
-        # spikes that overlap spatially
-        collision_spikes = []
-        for possible_overlapping_spike_index in possible_overlapping_spike_indices:
+        # Keep only the candidates that overlap spatially, looked up from the precomputed matrix
+        # instead of recomputed per candidate.
+        other_unit_indices = spikes_within_margin_unit_index[possible_overlapping_spike_indices]
+        overlaps = overlap_matrix[spike["unit_index"], other_unit_indices]
+        collision_spike_indices = possible_overlapping_spike_indices[overlaps]
 
-            if _are_units_spatially_overlapping(
-                sparsity_mask,
-                spike["unit_index"],
-                spikes_within_margin[possible_overlapping_spike_index]["unit_index"],
-            ):
-                collision_spikes.append(spikes_within_margin[possible_overlapping_spike_index])
-        if collision_spikes:
-            collision_spikes_dict[spike_index] = np.array([spike, *collision_spikes], dtype=spikes.dtype)
+        if collision_spike_indices.size:
+            collision_spikes_dict[spike_index] = np.array(
+                [spike, *spikes_within_margin[collision_spike_indices]], dtype=spikes.dtype
+            )
     return collision_spikes_dict
 
 
@@ -557,8 +657,8 @@ def fit_collision(
     y = local_waveform.T.flatten()
     X = np.zeros((len(y), len(collision)))
     for i, spike in enumerate(collision):
-
-        full_template = np.zeros_like(local_waveform)
+        # float64 like X, so templates are not truncated to the dtype of unscaled integer or float16 traces
+        full_template = np.zeros(local_waveform.shape)
 
         # For the collision spike, take its unit template and insert
         # it into `full_template` at the time the collision spike occurred.
@@ -613,14 +713,14 @@ def _plot_collisions(sorting_analyzer, sparsity=None, num_collisions=None):
 
     # TODO: this is broken, sac no longer (06/06/2024)
     # has _extension_data and its collisions attribute is unused
-    collisions = sac._extension_data[f"collisions"]
+    collisions = sac._extension_data["collisions"]
     collision_keys = list(collisions.keys())
     num_collisions = num_collisions or len(collisions)
     num_collisions = min(num_collisions, len(collisions))
 
     for i in range(num_collisions):
         overlapping_spikes = collisions[collision_keys[i]]
-        ax = _plot_one_collision(
+        _ = _plot_one_collision(
             sorting_analyzer, collision_keys[i], overlapping_spikes, spikes, scalings=scalings, sparsity=sparsity
         )
 

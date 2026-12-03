@@ -2,7 +2,7 @@ import importlib
 import pytest
 import numpy as np
 
-from spikeinterface.core import NumpySorting
+from spikeinterface.core import NumpySorting, NumpyRecording, generate_sorting
 
 from spikeinterface.core import generate_ground_truth_recording
 from spikeinterface.core.sorting_tools import (
@@ -14,9 +14,9 @@ from spikeinterface.core.sorting_tools import (
     _get_ids_after_merging,
     generate_unit_ids_for_merge_group,
     remap_unit_indices_in_vector,
-    set_properties_after_merging,
     set_properties_after_splits,
     reorder_spike_vector_by_unit_and_segment,
+    get_segment_durations,
 )
 from spikeinterface.core.base import minimum_spike_dtype
 
@@ -94,6 +94,9 @@ def test_reorder_spike_vector_by_unit_and_segment_raises(force_numba):
         reorder_spike_vector_by_unit_and_segment(spikes, 1, 1)  # unit_index 1 >= num_units
     with pytest.raises(ValueError, match="outside"):
         reorder_spike_vector_by_unit_and_segment(_make_spike_vector([0], [0], [5]), 1, 1)
+    # numba wraps a negative index, so check the lower bound
+    with pytest.raises(ValueError, match="outside"):
+        reorder_spike_vector_by_unit_and_segment(_make_spike_vector([0], [-1], [0]), 1, 1)
 
 
 @pytest.mark.parametrize("num_units", [2, 300, 70_000], ids=["uint8", "uint16", "uint32"])
@@ -154,10 +157,10 @@ def test_reorder_spike_vector_by_unit_and_segment_extra_fields(force_numba, unit
     assert counts.sum() == num_spikes
 
 
-@pytest.mark.parametrize("extra_field", [("amplitude", "float32"), ("amplitude", "float64")])
+@pytest.mark.parametrize("extra_field", [("amplitude", "float32"), ("amplitude", "float16")])
 def test_reorder_spike_vector_by_unit_and_segment_non_uniform_dtype(force_numba, extra_field):
     """`NumpySorting` stores whatever dtype its caller hands it. Make sure these weird spike
-    vectors still get reordered correctly.
+    vectors still get reordered correctly, including fields numba itself can't compile (float16).
     """
     dtype = minimum_spike_dtype + [extra_field]
     spikes = np.empty(6, dtype=dtype)
@@ -173,6 +176,85 @@ def test_reorder_spike_vector_by_unit_and_segment_non_uniform_dtype(force_numba,
     assert np.array_equal(ordered_spikes, spikes[order])
     assert np.array_equal(ordered_spikes["amplitude"], [-2.25, 5.125, 6.0, 3.75, 1.5, -4.5])
     assert np.array_equal(ordered_spikes, _legacy_reorder(spikes))
+
+
+NARROW_INDEX_DTYPES = {
+    "int64/int32/int8": np.dtype([("sample_index", "int64"), ("unit_index", "int32"), ("segment_index", "int8")]),
+    "uint16/int8": np.dtype([("sample_index", "int64"), ("unit_index", "uint16"), ("segment_index", "int8")]),
+}
+
+
+def _make_random_spikes(dtype, num_units, num_segments, num_spikes, seed=0):
+    """Spikes in valid spike-vector order (segment-blocked, sample-ascending) with random units."""
+    rng = np.random.default_rng(seed)
+    spikes = np.empty(num_spikes, dtype=dtype)
+    segment_indices = np.sort(rng.integers(0, num_segments, size=num_spikes))
+    spikes["segment_index"] = segment_indices
+    for segment_index in range(num_segments):
+        in_segment = segment_indices == segment_index
+        spikes["sample_index"][in_segment] = np.sort(rng.integers(0, 1_000, size=in_segment.sum()))
+    spikes["unit_index"] = rng.integers(0, num_units, size=num_spikes)
+    return spikes
+
+
+@pytest.mark.parametrize("unit_major", [True, False], ids=["unit_major", "segment_major"])
+@pytest.mark.parametrize("dtype", list(NARROW_INDEX_DTYPES.values()), ids=list(NARROW_INDEX_DTYPES.keys()))
+def test_reorder_spike_vector_by_unit_and_segment_narrow_index_dtypes(force_numba, dtype, unit_major):
+    """Make sure that narrow unit_index / segment_index fields use numba."""
+    # 200 units x 2 segments puts the bucket index outside int8 range,
+    # so the kernel has to widen the fields before the bucket math.
+    num_units, num_segments = 200, 2
+
+    spikes = _make_random_spikes(dtype, num_units, num_segments, num_spikes=2_000)
+    if force_numba:
+        from spikeinterface.core.sorting_tools import _numba_can_reorder
+
+        assert _numba_can_reorder(spikes.dtype)
+
+    ordered_spikes, order, counts = reorder_spike_vector_by_unit_and_segment(
+        spikes, num_units, num_segments, unit_major=unit_major
+    )
+
+    assert ordered_spikes.dtype == spikes.dtype
+    assert np.array_equal(ordered_spikes, spikes[order])
+    assert np.array_equal(ordered_spikes, _legacy_reorder(spikes, unit_major=unit_major))
+    assert counts.sum() == spikes.size
+
+
+def test_reorder_spike_vector_by_unit_and_segment_object_field_falls_back():
+    """Make sure spike vectors with object fields use numpy"""
+    dtype = minimum_spike_dtype + [("label", "O")]
+    spikes = np.empty(6, dtype=dtype)
+    spikes["sample_index"] = [10, 10, 11, 12, 12, 13]
+    spikes["unit_index"] = [2, 0, 1, 2, 0, 0]
+    spikes["segment_index"] = 0
+    spikes["label"] = list("abcdef")
+
+    ordered_spikes, order, counts = reorder_spike_vector_by_unit_and_segment(spikes, 3, 1)
+
+    assert np.array_equal(counts, [3, 1, 2])
+    assert np.array_equal(ordered_spikes, spikes[order])
+    assert list(ordered_spikes["label"]) == ["b", "e", "f", "c", "a", "d"]
+
+
+def test_numba_can_reorder():
+    from spikeinterface.core.sorting_tools import _numba_can_reorder
+
+    assert _numba_can_reorder(np.dtype(minimum_spike_dtype))
+    assert _numba_can_reorder(np.dtype([("sample_index", "int64"), ("unit_index", "int32"), ("segment_index", "int8")]))
+    # records move as raw bytes, so fields numba itself can't compile are fine
+    assert _numba_can_reorder(np.dtype(minimum_spike_dtype + [("amplitude", "float16"), ("flags", "?", (4,))]))
+
+    assert not _numba_can_reorder(np.dtype(minimum_spike_dtype + [("label", "O")]))
+    non_native_int32 = np.dtype("int32").newbyteorder()
+    assert not _numba_can_reorder(
+        np.dtype([("sample_index", "int64"), ("unit_index", non_native_int32), ("segment_index", "int8")])
+    )
+    assert not _numba_can_reorder(np.dtype([("sample_index", "int64"), ("unit_index", "int64")]))
+    assert not _numba_can_reorder(
+        np.dtype([("sample_index", "int64"), ("unit_index", "float64"), ("segment_index", "int64")])
+    )
+    assert not _numba_can_reorder(np.dtype("int64"))
 
 
 def test_random_spikes_selection():
@@ -191,7 +273,6 @@ def test_random_spikes_selection():
     random_spikes_indices = random_spikes_selection(
         sorting, num_samples, method="uniform", max_spikes_per_unit=max_spikes_per_unit, margin_size=None, seed=2205
     )
-    random_spikes_indices1 = random_spikes_indices
     spikes = sorting.to_spike_vector()
     some_spikes = spikes[random_spikes_indices]
     for unit_index, unit_id in enumerate(sorting.unit_ids):
@@ -267,6 +348,38 @@ def test_apply_merges_to_sorting():
     )
     sorting2 = apply_merges_to_sorting(sorting1, [["a", "b"]], censor_ms=None, new_id_strategy="take_first")
     assert np.array_equal(sorting2.unit_ids, ["a", "c"])
+
+
+def test_apply_merges_without_censor_does_not_build_spike_indices(monkeypatch):
+    sorting = NumpySorting.from_unit_dict(
+        {"a": np.array([0, 10]), "b": np.array([20, 30]), "c": np.array([40])},
+        sampling_frequency=30_000.0,
+    )
+
+    def fail_if_called(*args, **kwargs):
+        pytest.fail("spike indices are unnecessary when censor_ms is None")
+
+    monkeypatch.setattr("spikeinterface.core.sorting_tools.spike_vector_to_indices", fail_if_called)
+    merged = apply_merges_to_sorting(sorting, [["a", "b"]], censor_ms=None)
+
+    assert np.array_equal(merged.get_unit_spike_train("c"), [40])
+    assert np.array_equal(merged.get_unit_spike_train("merge0"), [0, 10, 20, 30])
+
+
+def test_apply_merges_without_censor_return_extra_keep_mask():
+    sorting = NumpySorting.from_unit_dict(
+        {"a": np.array([0, 10]), "b": np.array([20, 30]), "c": np.array([40])},
+        sampling_frequency=30_000.0,
+    )
+    num_spikes = sorting.to_spike_vector().size
+
+    merged, keep_mask, new_unit_ids = apply_merges_to_sorting(sorting, [["a", "b"]], censor_ms=None, return_extra=True)
+
+    assert keep_mask.dtype == bool
+    assert keep_mask.size == num_spikes
+    assert keep_mask.all()
+    assert merged.to_spike_vector().size == num_spikes
+    assert new_unit_ids == ["merge0"]
 
 
 def test_get_ids_after_merging():
@@ -528,6 +641,85 @@ def test_remap_unit_indices_in_vector():
     target_mask = np.ones(spikes.size, dtype=bool)
     target_mask[4::5] = False
     assert np.array_equal(mask, target_mask)
+
+
+def test_get_segment_durations_estimate():
+    """Test a sortings get_segment_durations when estimated from the spike time"""
+    from spikeinterface import generate_sorting
+
+    # Test with a normal multi-segment sorting
+    durations = [5.0, 10.0, 15.0]
+    t_starts = [10, 20, 30]
+
+    # Create sorting with high fr to ensure spikes near the end segments
+    sorting = generate_sorting(
+        durations=durations,
+        firing_rates=15.0,
+        t_starts=t_starts,
+    )
+
+    segment_indices = list(range(sorting.get_num_segments()))
+
+    # Calculate durations
+    calculated_durations, segment_start_stop_times = get_segment_durations(sorting, segment_indices)
+
+    # Check results
+    expected_start_stop_times = np.array([(10, 15), (20, 30), (30, 45)], dtype=float)
+    assert list(segment_start_stop_times) == segment_indices
+    start_stop_times = np.array(list(segment_start_stop_times.values()))
+    assert np.allclose(expected_start_stop_times, start_stop_times, rtol=0, atol=0.1)
+
+    # Check results
+    assert len(calculated_durations) == len(durations)
+    # Durations should be approximately correct
+    for calculated_duration, expected_duration in zip(calculated_durations, durations):
+        # Duration should be <= expected (spikes can't be after the end)
+        assert calculated_duration <= expected_duration
+        # And reasonably close
+        tolerance = max(0.1 * expected_duration, 0.1)
+        assert expected_duration - calculated_duration < tolerance
+
+    # Test with single-segment sorting
+    sorting_single = generate_sorting(
+        durations=[7.0],
+        firing_rates=15.0,
+        t_starts=[4],
+    )
+
+    single_duration, segment_start_stop_times = get_segment_durations(sorting_single, [0])
+
+    expected_start_stop_times = [(4, 11)]
+    assert list(segment_start_stop_times) == [0]
+    start_stop_times = np.array(list(segment_start_stop_times.values()))
+    assert np.allclose(expected_start_stop_times, start_stop_times, rtol=0, atol=0.1)
+
+    # Test that the calculated duration is reasonable
+    assert single_duration <= 7.0
+    assert 7.0 - single_duration < 0.7  # Within 10%
+
+
+def test_get_segment_durations_with_recording():
+    """Test a sortings get_segment_durations when a recording is
+    registered, meaning times should be exact and not estimated from spike times"""
+    durations = [5.0, 10.0, 15.0]
+    t_starts = [10, 20, 30]
+    sampling_frequency = 1024
+
+    sorting = generate_sorting(durations=durations, sampling_frequency=sampling_frequency, seed=42)
+
+    recording = NumpyRecording(
+        [np.zeros((int(duration * sampling_frequency), 1), dtype="float32") for duration in durations],
+        sampling_frequency=sampling_frequency,
+        t_starts=t_starts,
+    )
+    sorting.register_recording(recording)
+
+    actual_durations, bounds = get_segment_durations(sorting)
+    np.testing.assert_array_equal(actual_durations, durations)
+    assert bounds == {
+        seg: (start, start + duration - 1 / sampling_frequency)
+        for seg, (start, duration) in enumerate(zip(t_starts, durations))
+    }
 
 
 if __name__ == "__main__":

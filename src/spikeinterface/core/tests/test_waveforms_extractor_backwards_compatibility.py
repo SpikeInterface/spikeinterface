@@ -61,17 +61,16 @@ def test_extract_waveforms(create_cache_folder):
     print(we_mock)
 
     for we in (we_old, we_mock):
-
-        selected_spikes = we.get_sampled_indices(unit_id=sorting.unit_ids[0])
+        _ = we.get_sampled_indices(unit_id=sorting.unit_ids[0])
         # print(selected_spikes.size, selected_spikes.dtype)
 
-        wfs = we.get_waveforms(sorting.unit_ids[0])
+        _ = we.get_waveforms(sorting.unit_ids[0])
         # print(wfs.shape)
 
-        wfs = we.get_waveforms(sorting.unit_ids[0], force_dense=True)
+        _ = we.get_waveforms(sorting.unit_ids[0], force_dense=True)
         # print(wfs.shape)
 
-        templates = we.get_all_templates()
+        _ = we.get_all_templates()
         # print(templates.shape)
 
     # test reading old WaveformsExtractor folder
@@ -156,6 +155,7 @@ def _add_legacy_quality_metrics(folder, unit_ids):
             "snr",
             "isolation_distance",
             "l_ratio",
+            "nn_noise_overlap",
         ],
         "qm_params": {
             "num_spikes": {},
@@ -163,6 +163,8 @@ def _add_legacy_quality_metrics(folder, unit_ids):
             "snr": {"peak_sign": "neg", "peak_mode": "extremum"},
             "isolation_distance": {},
             "l_ratio": {},
+            "nn_isolation": {"peak_sign": "neg"},
+            "nn_noise_overlap": {"peak_sign": "neg", "n_components": 5},
             "amplitude_cutoff": {"peak_sign": "neg"},
             "amplitude_median": {"peak_sign": "neg"},
         },
@@ -213,7 +215,7 @@ def test_load_legacy_we_with_deprecated_metrics(create_cache_folder, tmp_path):
 
     A legacy WaveformExtractor folder whose ``quality_metrics/params.json``
     or ``template_metrics/params.json`` contains deprecated metric names
-    (e.g. ``l_ratio``, ``peak_to_valley``) must load without raising a
+    (e.g. ``l_ratio``, ``nn_isolation``, ``peak_to_valley``) must load without raising a
     ``ValueError``.  The backward-compatibility handler must migrate the
     deprecated names before validation runs.
     """
@@ -238,6 +240,14 @@ def test_load_legacy_we_with_deprecated_metrics(create_cache_folder, tmp_path):
     # qm_params should have been renamed to metric_params
     assert "qm_params" not in qm.params
     assert "metric_params" in qm.params
+    assert qm.params["metric_params"]["mahalanobis"] == {}
+    assert "isolation_distance" not in qm.params["metric_params"]
+    assert "l_ratio" not in qm.params["metric_params"]
+    assert "nn_noise_overlap" not in qm_names
+    # nn_advanced takes the parameters of the legacy nn metric that was computed
+    assert qm.params["metric_params"]["nn_advanced"]["n_components"] == 5
+    assert "nn_isolation" not in qm.params["metric_params"]
+    assert "nn_noise_overlap" not in qm.params["metric_params"]
 
     # template_metrics: deprecated names should be migrated
     tm = sorting_analyzer.get_extension("template_metrics")
@@ -248,6 +258,34 @@ def test_load_legacy_we_with_deprecated_metrics(create_cache_folder, tmp_path):
     # metrics_kwargs should have been renamed to metric_params
     assert "metrics_kwargs" not in tm.params
     assert "metric_params" in tm.params
+
+    params_path = we_folder / "quality_metrics" / "params.json"
+    with open(params_path) as f:
+        legacy_params = json.load(f)
+
+    # A single legacy entry must migrate even when its parameter dictionary is empty.
+    for legacy_name, new_name in [
+        ("isolation_distance", "mahalanobis"),
+        ("l_ratio", "mahalanobis"),
+        ("nn_isolation", "nn_advanced"),
+        ("nn_noise_overlap", "nn_advanced"),
+    ]:
+        single_legacy_params = dict(legacy_params, metric_names=[legacy_name], qm_params={legacy_name: {}})
+        with open(params_path, "w") as f:
+            json.dump(single_legacy_params, f)
+        reloaded = load_waveforms_backwards(we_folder, sorting=sorting, output="SortingAnalyzer")
+        qm = reloaded.get_extension("quality_metrics")
+        metric_params = qm.params["metric_params"]
+        assert metric_params[new_name] == qm.get_default_metric_params()[new_name]
+        assert legacy_name not in metric_params
+
+    # Conflicting legacy parameters must not prevent loading the analyzer.
+    legacy_params["qm_params"]["l_ratio"] = {"legacy_parameter": 1}
+    with open(params_path, "w") as f:
+        json.dump(legacy_params, f)
+    with pytest.warns(UserWarning, match="Using isolation_distance parameters for mahalanobis"):
+        reloaded = load_waveforms_backwards(we_folder, sorting=sorting, output="SortingAnalyzer")
+    assert reloaded.get_extension("quality_metrics").params["metric_params"]["mahalanobis"] == {}
 
 
 # @pytest.mark.skip("This test is run locally")

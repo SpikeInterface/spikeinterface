@@ -2,10 +2,7 @@ import pytest
 
 from spikeinterface.preprocessing import bandpass_filter, decimate
 from spikeinterface.exporters import export_to_ibl_gui
-from spikeinterface.exporters.tests.common import (
-    make_sorting_analyzer,
-    sorting_analyzer_sparse_for_export,
-)
+
 
 required_output_files = [
     "spikes.times.npy",
@@ -59,16 +56,20 @@ def test_export_recordingless_to_ibl(sorting_analyzer_sparse_for_export, create_
     recording = sorting_analyzer.recording
     sorting_analyzer._recording = None
 
-    # AP, but no LFP
-    export_to_ibl_gui(sorting_analyzer_sparse_for_export, output_folder, good_units_query=good_units_query, n_jobs=-1)
-    for f in required_output_files:
-        assert (output_folder / f).exists(), f"Missing file: {f}"
-    for f in ap_output_files:
-        assert not (output_folder / f).exists(), f"Missing file: {f}"
-    for f in lfp_output_files:
-        assert not (output_folder / f).exists(), f"Unexpected file: {f}"
-
-    sorting_analyzer._recording = recording
+    try:
+        # AP, but no LFP
+        export_to_ibl_gui(
+            sorting_analyzer_sparse_for_export, output_folder, good_units_query=good_units_query, n_jobs=-1
+        )
+        for f in required_output_files:
+            assert (output_folder / f).exists(), f"Missing file: {f}"
+        for f in ap_output_files:
+            assert not (output_folder / f).exists(), f"Missing file: {f}"
+        for f in lfp_output_files:
+            assert not (output_folder / f).exists(), f"Unexpected file: {f}"
+    finally:
+        # restore the shared module-scoped fixture so later tests still have the recording
+        sorting_analyzer._recording = recording
 
 
 def test_export_lfp_to_ibl(sorting_analyzer_sparse_for_export, create_cache_folder):
@@ -107,8 +108,3 @@ def test_missing_info(sorting_analyzer_sparse_for_export, create_cache_folder):
 
     with pytest.raises(ValueError, match="Missing required extension"):
         export_to_ibl_gui(sorting_analyzer, output_folder, n_jobs=-1)
-
-
-if __name__ == "__main__":
-    sorting_analyzer = make_sorting_analyzer(sparse=True)
-    test_export_ap_to_ibl(sorting_analyzer)
