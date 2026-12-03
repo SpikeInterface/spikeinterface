@@ -315,7 +315,7 @@ def generate_hybrid_recording(
     recording: BaseRecording,
     sorting: BaseSorting | None = None,
     templates: Templates | None = None,
-    relocate_templates: bool = True,
+    relocate_units: bool = True,
     motion: Motion | None = None,
     unit_locations: np.ndarray | None = None,
     drift_step_um: float = 1.0,
@@ -347,13 +347,16 @@ def generate_hybrid_recording(
     templates : Templates | None, default: None
         The templates of units.
         If None they are generated.
+    relocate_units : bool, default: True
+        If True and `unit_locations` is None, units are injected at random locations on the recording probe
+        (see `generate_unit_locations_kwargs`). If False, the provided templates are injected at their own
+        location (main channel). Ignored when `templates` is None, since synthetic templates always need
+        generated locations.
     motion : Motion | None, default: None
         The motion object to use for the drifting templates.
     unit_locations : np.array, default: None
         The locations at which the templates should be injected. If not provided, they are randomly generated,
-        unless relocate_templates is False. (see `generate_unit_locations_kwargs`).
-    relocate_templates : bool, default: True
-        If True, the templates are relocated across the target probe of the recording.
+        unless `relocate_units` is False.
     drift_step_um : float, default: 1.0
         The step in um to use for the drifting templates.
     amplitude_std : float, default: 0.05
@@ -385,7 +388,6 @@ def generate_hybrid_recording(
     sampling_frequency = recording.sampling_frequency
     probe = recording.get_probe()
     num_segments = recording.get_num_segments()
-    # dtype = recording.dtype
     num_samples = np.array([recording.get_num_samples(segment_index) for segment_index in range(num_segments)])
     # since the recording can have timestamps with some small gaps, we use the number of samples to compute
     # the duration used for the sorting generation
@@ -416,7 +418,7 @@ def generate_hybrid_recording(
     # handle units location
     if unit_locations is not None:
         assert len(unit_locations) == num_units, "unit_locations and num_units should have the same length"
-    elif relocate_templates:
+    elif relocate_units or templates is None:
         # propagate the seed so that the hybrid recording is reproducible (unless a seed is
         # explicitly provided in generate_unit_locations_kwargs)
         generate_unit_locations_kwargs = {"seed": seed, **generate_unit_locations_kwargs}
@@ -432,7 +434,7 @@ def generate_hybrid_recording(
         displacements = np.zeros((1, 2))
         motion = Motion(
             displacement=[np.zeros((2, 1)) for _ in range(num_segments)],
-            temporal_bins_s=[np.array([0, durations[0]]) for _ in range(num_segments)],
+            temporal_bins_s=[np.array([0, duration]) for duration in durations],
             spatial_bins_um=np.array([0]),
             direction="y",
         )

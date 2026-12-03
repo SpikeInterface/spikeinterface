@@ -112,15 +112,14 @@ def move_all_dense_templates_by_displacement(
     templates_array, displacements, source_probe, dest_probe=None, interpolation_method="cubic"
 ):
     """
-    Move all templates_array at onces given some displacements using spatial interpolation (cubic or linear).
+    Move all templates_array at once given some displacements using spatial interpolation (cubic or linear).
     Optionally, the displaced templates can be remapped to another probe with a different geometry.
 
     This function operates on dense templates only.
 
     Note: in this function no checks are done to see if templates_array can be interpolatable after displacements.
-    To check if the given displacements are interpolatable use the higher-level function move_templates().
 
-    See also move_templates_by_position(), more flexible.
+    See also `move_templates_by_position()` to relocate each template to a different position.
 
     Parameters
     ----------
@@ -167,7 +166,19 @@ def move_templates_by_position(
     interpolation_method="cubic",
 ):
     """
+    Move each template from its source location to a destination location (optionally on another probe),
+    and then apply all given displacements, using spatial interpolation (cubic or linear).
 
+    For each template, the destination probe is shifted so that `dest_templates_locations[i]` overlaps
+    `source_templates_locations[i]`, and the template is interpolated on the shifted (and displaced) channels.
+    Contrary to `move_all_dense_templates_by_displacement()`, each template gets its own relocation,
+    which allows to place templates anywhere on a destination probe, even with a different geometry
+    (e.g. from a high-density probe to a Neuropixels probe).
+
+    This function operates on dense templates only.
+
+    Note: destination channels falling outside the convex hull of the source probe are set to 0.
+    Use `check_relocation_within_source_hull()` to check that relocated templates are not fully zero.
 
     Parameters
     ----------
@@ -396,6 +407,8 @@ def generate_drifting_templates_synthetic(
     -------
     drifting_templates : DriftingTemplates
         The drifting templates object.
+    static_templates : Templates
+        The static templates at the original unit locations.
     """
     channel_locations = probe.contact_positions
 
@@ -505,8 +518,7 @@ def generate_drifting_templates_by_interpolation(
     probe : Probe
         The target probe on which the drifting templates will be defined.
     unit_locations : np.array
-        The locations of the units in the probe coordinates.
-        If None, the main channel of the templates is used.
+        The target locations of the units in the probe coordinates, shape (num_units, 2) or (num_units, 3).
     displacements : np.array
         The displacement vector (num_displacement, 2)
     interpolation_method : str, default: "cubic"
