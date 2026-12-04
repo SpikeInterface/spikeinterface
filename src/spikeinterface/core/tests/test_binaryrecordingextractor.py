@@ -1,3 +1,6 @@
+import mmap
+import pickle
+
 import pytest
 import numpy as np
 from pathlib import Path
@@ -148,6 +151,35 @@ def test_num_chan_backward_compatibility_within_same_version(tmp_path):
 
     loaded_recording = BaseExtractor.from_dict(dictionary)
     assert loaded_recording.get_num_channels() == num_channels
+
+
+@pytest.mark.skipif(not hasattr(mmap, "MADV_SEQUENTIAL"), reason="madvise(MADV_SEQUENTIAL) not available")
+@pytest.mark.parametrize("sequential_read", [False, True])
+def test_sequential_read_advises_mmap(tmp_path, monkeypatch, sequential_read):
+    advice = []
+
+    class SpyMmap(mmap.mmap):
+        def madvise(self, option, *args):
+            advice.append(option)
+            return super().madvise(option, *args)
+
+    monkeypatch.setattr(mmap, "mmap", SpyMmap)
+    file_path = tmp_path / "traces.raw"
+    data = np.arange(4000, dtype="int16").reshape(1000, 4)
+    data.tofile(file_path)
+    rec = BinaryRecordingExtractor(
+        file_path, sampling_frequency=30_000.0, num_channels=4, dtype="int16", sequential_read=sequential_read
+    )
+    np.testing.assert_array_equal(rec.get_traces(start_frame=10, end_frame=500), data[10:500])
+    assert advice == ([mmap.MADV_SEQUENTIAL] if sequential_read else [])
+
+
+def test_set_sequential_read_survives_pickling(tmp_path):
+    recording = MockRecording(num_channels=4, sampling_frequency=10_000.0, durations=[0.5])
+    saved = recording.save(folder=tmp_path / "binary")
+    saved.set_sequential_read(True)
+    reloaded = pickle.loads(pickle.dumps(saved))
+    assert all(segment.sequential_read for segment in reloaded._recording_segments)
 
 
 if __name__ == "__main__":

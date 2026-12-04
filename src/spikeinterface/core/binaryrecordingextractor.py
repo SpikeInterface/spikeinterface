@@ -42,6 +42,12 @@ class BinaryRecordingExtractor(BaseRecording):
     file_timestamps_paths : str or Path or list, default: None
         Path to the binary file containing timestamps for each segment. If None, timestamps are not loaded.
         In a list, an entry is None for a segment without timestamps.
+    sequential_read : bool, default: False
+        If True, each chunk's memory map is advised with ``madvise(MADV_SEQUENTIAL)`` (where available): the kernel
+        reads ahead more aggressively and doesn't promote these pages to the "active" page cache, so they stay cheap
+        to reclaim. Use it for recordings larger than the available memory that are read in several full passes
+        (e.g. by spike sorters): their pages would otherwise fill the active page cache, which can stall reading
+        under a container memory limit. Can also be changed later with `set_sequential_read()`.
 
     Notes
     -----
@@ -67,6 +73,7 @@ class BinaryRecordingExtractor(BaseRecording):
         offset_to_uV: float | np.ndarray | None = None,
         is_filtered: bool | None = None,
         file_timestamps_paths: str | Path | list[str | Path | None] | None = None,
+        sequential_read: bool = False,
     ):
 
         if channel_ids is None:
@@ -114,6 +121,7 @@ class BinaryRecordingExtractor(BaseRecording):
                 time_axis,
                 file_offset,
                 file_timestamps_path,
+                sequential_read=sequential_read,
             )
             self.add_recording_segment(rec_segment)
 
@@ -143,6 +151,7 @@ class BinaryRecordingExtractor(BaseRecording):
                 if file_timestamps_paths is not None
                 else None
             ),
+            "sequential_read": sequential_read,
         }
 
     @classmethod
@@ -170,6 +179,20 @@ class BinaryRecordingExtractor(BaseRecording):
         {}
         """
         write_binary_recording(recording, file_paths=file_paths, dtype=dtype, **job_kwargs)
+
+    def set_sequential_read(self, sequential_read: bool = True) -> None:
+        """
+        Advise the OS that traces are read sequentially (see the `sequential_read` parameter).
+
+        Parameters
+        ----------
+        sequential_read : bool, default: True
+            If True, each chunk's memory map is advised with ``madvise(MADV_SEQUENTIAL)``.
+        """
+        for segment in self._recording_segments:
+            segment.sequential_read = sequential_read
+        # kept in the kwargs so that it survives to_dict(), pickling and json dumps
+        self._kwargs["sequential_read"] = sequential_read
 
     def is_binary_compatible(self) -> bool:
         return True
@@ -201,6 +224,7 @@ class BinaryRecordingSegment(BaseRecordingSegment):
         time_axis,
         file_offset,
         file_timestamps_path=None,
+        sequential_read=False,
     ):
         BaseRecordingSegment.__init__(self, sampling_frequency=sampling_frequency, t_start=t_start)
         self.num_channels = num_channels
@@ -209,6 +233,7 @@ class BinaryRecordingSegment(BaseRecordingSegment):
         self.time_axis = time_axis
         self.file_path = file_path
         self.file = open(self.file_path, "rb")
+        self.sequential_read = sequential_read
         self.bytes_per_sample = self.num_channels * self.dtype.itemsize
         self.data_size_in_bytes = Path(file_path).stat().st_size - file_offset
         self.num_samples = self.data_size_in_bytes // self.bytes_per_sample
@@ -248,6 +273,9 @@ class BinaryRecordingSegment(BaseRecordingSegment):
 
         # Create the mmap object
         memmap_obj = mmap.mmap(self.file.fileno(), length=length, access=mmap.ACCESS_READ, offset=memmap_offset)
+        if self.sequential_read and hasattr(mmap, "MADV_SEQUENTIAL"):
+            # keep these pages off the active page cache, so they stay cheap to reclaim
+            memmap_obj.madvise(mmap.MADV_SEQUENTIAL)
 
         # Create a numpy array using the mmap object as the buffer
         # Note that the shape must be recalculated based on the new data chunk

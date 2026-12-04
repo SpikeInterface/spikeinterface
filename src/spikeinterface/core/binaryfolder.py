@@ -30,6 +30,9 @@ class BinaryFolderRecording(BinaryRecordingExtractor):
     Parameters
     ----------
     folder_path : str or Path
+    sequential_read : bool, default: False
+        If True, the traces' memory maps are advised as sequential, so their pages aren't promoted in the OS page
+        cache. See `BinaryRecordingExtractor` for details.
 
     Returns
     -------
@@ -37,7 +40,7 @@ class BinaryFolderRecording(BinaryRecordingExtractor):
         The recording
     """
 
-    def __init__(self, folder_path):
+    def __init__(self, folder_path, sequential_read: bool = False):
         folder_path = Path(folder_path)
 
         with open(folder_path / "binary.json", "r") as f:
@@ -50,7 +53,7 @@ class BinaryFolderRecording(BinaryRecordingExtractor):
 
         d = make_paths_absolute(d, folder_path)
 
-        BinaryRecordingExtractor.__init__(self, **d["kwargs"])
+        BinaryRecordingExtractor.__init__(self, **{**d["kwargs"], "sequential_read": sequential_read})
 
         # Load properties
         load_properties_from_folder(folder_path / "properties", self)
@@ -97,7 +100,7 @@ class BinaryFolderRecording(BinaryRecordingExtractor):
             if time_file.is_file():
                 rs._time_vector = np.load(time_file, mmap_mode="r")
 
-        self._kwargs = dict(folder_path=str(Path(folder_path).absolute()))
+        self._kwargs = dict(folder_path=str(Path(folder_path).absolute()), sequential_read=sequential_read)
         self._bin_kwargs = d["kwargs"]
         if "num_channels" not in self._bin_kwargs:
             assert "num_chan" in self._bin_kwargs, "Cannot find num_channels or num_chan in binary.json"
@@ -123,6 +126,7 @@ class BinaryFolderRecording(BinaryRecordingExtractor):
         verbose: bool = False,
         overwrite: bool = False,
         dtype=None,
+        sequential_read: bool = False,
         **job_kwargs,
     ):
         from .time_series_tools import write_binary
@@ -189,7 +193,7 @@ class BinaryFolderRecording(BinaryRecordingExtractor):
         # Create the si_folder file to make the load() easier until version 0.105.0
         # All properties, annotations, and probe information are already saved in the folder,
         # so we don't need to include them in the si_folder.json
-        cached = BinaryFolderRecording(folder_path=folder_path)
+        cached = BinaryFolderRecording(folder_path=folder_path, sequential_read=sequential_read)
         si_folder_path = folder_path / "si_folder.json"
         cached.dump_to_json(
             file_path=si_folder_path,
