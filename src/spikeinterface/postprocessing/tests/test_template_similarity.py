@@ -195,6 +195,47 @@ def test_equal_results_numba_same_array_sparse():
                 np.testing.assert_allclose(result_numba, result_numpy, rtol=1e-5, atol=1e-5)
 
 
+def test_slay_autoencoder_similarity(tmp_path):
+    pytest.importorskip("torch")
+    pytest.importorskip("slay")
+    from spikeinterface.core import generate_ground_truth_recording, create_sorting_analyzer, load_sorting_analyzer
+
+    recording, sorting = generate_ground_truth_recording(durations=[20.0], num_channels=16, num_units=5, seed=0)
+    analyzer = create_sorting_analyzer(
+        sorting,
+        recording,
+        sparse=True,
+        sparsity_kwargs=dict(method="closest_channels", num_channels=8),
+        format="binary_folder",
+        folder=tmp_path / "analyzer",
+    )
+    analyzer.compute(["random_spikes", "waveforms", "templates"])
+    ext = analyzer.compute("template_similarity", method="slay_autoencoder", method_kwargs=dict(num_epochs=1, seed=0))
+    similarity = ext.get_data()
+    n = analyzer.get_num_units()
+    assert similarity.shape == (n, n)
+    assert np.all(np.isfinite(similarity))
+    np.testing.assert_allclose(similarity, similarity.T, atol=1e-6)
+    model_state = ext.data["autoencoder_state"]
+
+    # merge reuses the trained autoencoder and keeps similarities of untouched units
+    i, j = np.unravel_index(np.argmax(similarity), similarity.shape)
+    unit_ids = analyzer.unit_ids
+    merged = analyzer.merge_units([[unit_ids[i], unit_ids[j]]], format="memory")
+    merged_ext = merged.get_extension("template_similarity")
+    np.testing.assert_array_equal(merged_ext.data["autoencoder_state"], model_state)
+    kept = np.delete(unit_ids, [i, j])
+    old_inds = analyzer.sorting.ids_to_indices(kept)
+    new_inds = merged.sorting.ids_to_indices(kept)
+    np.testing.assert_allclose(
+        merged_ext.get_data()[np.ix_(new_inds, new_inds)], similarity[np.ix_(old_inds, old_inds)], atol=1e-5
+    )
+
+    # the autoencoder state round-trips through disk
+    loaded = load_sorting_analyzer(tmp_path / "analyzer")
+    np.testing.assert_array_equal(loaded.get_extension("template_similarity").data["autoencoder_state"], model_state)
+
+
 if __name__ == "__main__":
     from spikeinterface.postprocessing.tests.common_extension_tests import get_dataset
     from spikeinterface.core import estimate_sparsity

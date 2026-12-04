@@ -1,3 +1,4 @@
+import io
 import numpy as np
 from itertools import chain
 import importlib.util
@@ -13,6 +14,11 @@ else:
     HAVE_NUMBA = False
 
 
+_default_method_kwargs = {
+    "slay_autoencoder": dict(num_channels=8, ms_before=1 / 3, ms_after=1.0, num_epochs=25, seed=None)
+}
+
+
 class ComputeTemplateSimilarity(AnalyzerExtension):
     """Compute similarity between templates with several methods.
 
@@ -22,17 +28,30 @@ class ComputeTemplateSimilarity(AnalyzerExtension):
     ----------
     sorting_analyzer : SortingAnalyzer
         The SortingAnalyzer object
-    method : "cosine" | "l1" | "l2", default: "cosine"
+    method : "cosine" | "l1" | "l2" | "slay_autoencoder", default: "cosine"
         The method to compute the similarity.
         In case of "l1" or "l2", the formula used is:
         - similarity = 1 - norm(T_1 - T_2)/(norm(T_1) + norm(T_2)).
         In case of cosine it is:
         - similarity = 1 - sum(T_1.T_2)/(norm(T_1)norm(T_2)).
+        In case of "slay_autoencoder", an autoencoder is trained on the spike waveforms and the similarity is
+        computed from the distance between unit centroids in the latent space, scaled by the units' spreads
+        and penalized by mismatched amplitude decay across channels, as in SLAy [Koukuntla]_.
+        It requires the `slay` and `torch` packages, a sparse analyzer with at least `num_channels` channels
+        per unit (e.g. sparsity with `method="closest_channels"`) and the "waveforms" extension.
+        `max_lag_ms` and `support` are ignored. The trained autoencoder is stored and reused when units are
+        merged or split. Results are stochastic unless `seed` is set in `method_kwargs`.
     max_lag_ms : float, default: 0
         If specified, the best distance for all given lag within max_lag_ms is kept, for every template
     support : "dense" | "union" | "intersection", default: "union"
         Support that should be considered to compute the distances between the templates, given their sparsities.
         Can be either ["dense", "union", "intersection"]
+    method_kwargs : dict | None, default: None
+        Extra parameters for the method. Only used by "slay_autoencoder":
+        - num_channels : int, default: 8. Number of channels around the peak channel in each snippet.
+        - ms_before / ms_after : float, default: 1/3 / 1.0. Snippet window around the peak (must fit in the waveforms).
+        - num_epochs : int, default: 25. Number of training epochs.
+        - seed : int | None, default: None. Torch seed for training.
 
     Returns
     -------
@@ -52,9 +71,24 @@ class ComputeTemplateSimilarity(AnalyzerExtension):
             # make compatible analyzer created between february 24 and july 24
             self.params["max_lag_ms"] = 0.0
             self.params["support"] = "union"
+        if "method_kwargs" not in self.params:
+            self.params["method_kwargs"] = {}
 
-    def _set_params(self, method="cosine", max_lag_ms=0, support="union"):
-        params = dict(method=method, max_lag_ms=max_lag_ms, support=support)
+    @classmethod
+    def get_required_dependencies(cls, **params):
+        if params.get("method") == "slay_autoencoder":
+            return ["templates", "waveforms"]
+        return ["templates"]
+
+    def _set_params(self, method="cosine", max_lag_ms=0, support="union", method_kwargs=None):
+        default_kwargs = _default_method_kwargs.get(method, {})
+        method_kwargs = method_kwargs or {}
+        unknown = set(method_kwargs) - set(default_kwargs)
+        if unknown:
+            raise ValueError(f"Unknown method_kwargs {sorted(unknown)} for method '{method}'")
+        params = dict(
+            method=method, max_lag_ms=max_lag_ms, support=support, method_kwargs={**default_kwargs, **method_kwargs}
+        )
         return params
 
     def _select_units_extension_data(self, unit_ids):
@@ -62,11 +96,25 @@ class ComputeTemplateSimilarity(AnalyzerExtension):
         unit_indices = self.sorting_analyzer.sorting.ids_to_indices(unit_ids)
         new_similarity = slice_rows(self.data["similarity"], unit_indices)
         new_similarity = new_similarity[:, unit_indices]
-        return dict(similarity=new_similarity)
+        new_data = dict(similarity=new_similarity)
+        if "autoencoder_state" in self.data:
+            new_data["autoencoder_state"] = self.data["autoencoder_state"]
+        return new_data
+
+    def _recompute_slay_autoencoder(self, new_sorting_analyzer):
+        # embed all units of the new analyzer with the already trained autoencoder (no retraining)
+        model_state = materialize_array(self.data["autoencoder_state"])
+        similarity, _ = compute_slay_autoencoder_similarity(
+            new_sorting_analyzer, model_state=model_state, **self.params["method_kwargs"]
+        )
+        return dict(similarity=similarity, autoencoder_state=model_state)
 
     def _merge_extension_data(
         self, merge_unit_groups, new_unit_ids, new_sorting_analyzer, keep_mask=None, verbose=False, **job_kwargs
     ):
+        if self.params["method"] == "slay_autoencoder":
+            return self._recompute_slay_autoencoder(new_sorting_analyzer)
+
         num_shifts = int(self.params["max_lag_ms"] * self.sorting_analyzer.sampling_frequency / 1000)
         all_templates_array = get_dense_templates_array(
             new_sorting_analyzer, return_in_uV=self.sorting_analyzer.return_in_uV
@@ -119,6 +167,9 @@ class ComputeTemplateSimilarity(AnalyzerExtension):
         return dict(similarity=similarity)
 
     def _split_extension_data(self, split_units, new_unit_ids, new_sorting_analyzer, verbose=False, **job_kwargs):
+        if self.params["method"] == "slay_autoencoder":
+            return self._recompute_slay_autoencoder(new_sorting_analyzer)
+
         num_shifts = int(self.params["max_lag_ms"] * self.sorting_analyzer.sampling_frequency / 1000)
         all_templates_array = get_dense_templates_array(
             new_sorting_analyzer, return_in_uV=self.sorting_analyzer.return_in_uV
@@ -171,6 +222,14 @@ class ComputeTemplateSimilarity(AnalyzerExtension):
         return dict(similarity=similarity)
 
     def _run(self, verbose=False):
+        if self.params["method"] == "slay_autoencoder":
+            similarity, model_state = compute_slay_autoencoder_similarity(
+                self.sorting_analyzer, verbose=verbose, **self.params["method_kwargs"]
+            )
+            self.data["similarity"] = similarity
+            self.data["autoencoder_state"] = model_state
+            return
+
         num_shifts = int(self.params["max_lag_ms"] * self.sorting_analyzer.sampling_frequency / 1000)
         templates_array = get_dense_templates_array(
             self.sorting_analyzer, return_in_uV=self.sorting_analyzer.return_in_uV
@@ -194,6 +253,86 @@ class ComputeTemplateSimilarity(AnalyzerExtension):
 # @alessio:  compute_template_similarity() is now one inner SortingAnalyzer only
 register_result_extension(ComputeTemplateSimilarity)
 compute_template_similarity = ComputeTemplateSimilarity.function_factory()
+
+
+def compute_slay_autoencoder_similarity(
+    sorting_analyzer,
+    num_channels=8,
+    ms_before=1 / 3,
+    ms_after=1.0,
+    num_epochs=25,
+    seed=None,
+    model_state=None,
+    verbose=False,
+):
+    """
+    Compute the SLAy autoencoder similarity between units, using the `slay` package.
+
+    If `model_state` is None, a new autoencoder is trained on the spike snippets of `sorting_analyzer`.
+    Otherwise, the autoencoder weights are loaded from `model_state` and only used for inference.
+
+    Returns
+    -------
+    similarity : np.ndarray
+        The (num_units, num_units) similarity matrix
+    model_state : np.ndarray
+        The autoencoder state dict, serialized with `torch.save` as a uint8 array
+
+    References
+    ----------
+    Based on SLAy [Koukuntla]_, https://github.com/saikoukunt/SLAy
+    """
+    try:
+        import torch
+        import slay
+        from slay.autoencoder import compute_snippet_size
+    except ImportError as e:
+        raise ImportError(
+            "The 'slay_autoencoder' method requires the `slay` and `torch` packages: `pip install torch slay`"
+        ) from e
+
+    if sorting_analyzer.sparsity is None:
+        raise ValueError("The 'slay_autoencoder' method requires a sparse SortingAnalyzer")
+    min_num_channels = sorting_analyzer.sparsity.mask.sum(axis=1).min()
+    if min_num_channels < num_channels:
+        raise ValueError(
+            f"The 'slay_autoencoder' method needs at least {num_channels} channels per unit in the sparsity, "
+            f"but some units have {min_num_channels}. Use sparsity with method='closest_channels', "
+            f"num_channels={num_channels}"
+        )
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    autoencoder_params = dict(num_channels=num_channels, ms_before=ms_before, ms_after=ms_after)
+    num_samples_before, num_samples_after, num_samples, num_channels = compute_snippet_size(
+        sorting_analyzer, autoencoder_params
+    )
+    model = slay.AE(num_chan=num_channels, num_samples=num_samples).to(device)
+    spikes, labels = slay.extract_spike_snippets(
+        sorting_analyzer, num_samples_before, num_samples_after, num_samples, num_channels
+    )
+
+    if model_state is None:
+        if seed is not None:
+            torch.manual_seed(seed)
+        model, _ = slay.train_autoencoder(spikes, labels, model, num_epochs=num_epochs, verbose=verbose)
+        buffer = io.BytesIO()
+        torch.save(model.state_dict(), buffer)
+        model_state = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
+    else:
+        state_dict = torch.load(io.BytesIO(model_state.tobytes()), map_location=device, weights_only=True)
+        model.load_state_dict(state_dict)
+
+    model.eval()
+    # centroids on all spikes (not only slay's 80% training split), so that merges/splits match the initial run.
+    # spike_dataset must be given: slay's fallback when it is None is broken
+    spike_dataset = slay.SpikeDataset(spikes, labels)
+    similarity = slay.compute_autoencoder_similarity(
+        sorting_analyzer, model, {"num_channels": num_channels}, spike_dataset
+    )
+    # slay only zeroes [i, j] (not [j, i]) for pairs with zero amplitude on the peak channels: keep the upper triangle
+    similarity = np.triu(similarity, 1)
+    similarity = similarity + similarity.T
+    return similarity.astype("float32"), model_state
 
 
 def _compute_similarity_matrix_numpy(
