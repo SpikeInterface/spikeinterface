@@ -454,7 +454,6 @@ Hybrid
     .. autofunction:: estimate_templates_from_recording
     .. autofunction:: select_templates
     .. autofunction:: scale_template_to_range
-    .. autofunction:: relocate_templates
     .. autofunction:: fetch_template_object_from_database
     .. autofunction:: fetch_templates_database_info
     .. autofunction:: list_available_datasets_in_template_database

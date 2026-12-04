@@ -13,7 +13,6 @@ from spikeinterface.preprocessing.motion import correct_motion
 from spikeinterface.generation.hybrid_tools import (
     estimate_templates_from_recording,
     generate_hybrid_recording,
-    relocate_templates,
 )
 
 
@@ -90,53 +89,6 @@ def test_generate_hybrid_from_templates():
     assert rec.get_num_segments() == hybrid.get_num_segments()
     assert np.array_equal(rec.get_channel_locations(), hybrid.get_channel_locations())
     assert sorting_hybrid.get_num_units() == num_units
-
-
-def test_relocate_templates_correctness():
-    # place units near the middle of the probe so a moderate displacement stays on the probe
-    # (no border clipping), then check the templates are physically moved along the depth axis
-    # by an amount within [min_displacement, max_displacement].
-    rec, _ = generate_ground_truth_recording(sampling_frequency=20000, durations=[5], num_channels=16, seed=0)
-    channel_locations = rec.get_channel_locations()
-    unit_locations = np.array(
-        [[0.0, 60.0, 10.0], [20.0, 80.0, 10.0], [0.0, 70.0, 10.0], [20.0, 50.0, 10.0], [0.0, 90.0, 10.0]]
-    )
-    num_units = len(unit_locations)
-    templates_array = generate_templates(channel_locations, unit_locations, rec.sampling_frequency, 1.0, 3.0, seed=0)
-    nbefore = ms_to_samples(1.0, rec.sampling_frequency)
-    templates = Templates(templates_array, rec.sampling_frequency, nbefore, True, None, None, None, rec.get_probe())
-
-    min_displacement, max_displacement = 10.0, 20.0
-    relocated = relocate_templates(
-        templates,
-        min_displacement=min_displacement,
-        max_displacement=max_displacement,
-        favor_borders=False,
-        margin=0.0,
-        seed=0,
-    )
-
-    # energy-weighted center of mass of each template, per axis
-    locs = templates.get_channel_locations()
-
-    def center_of_mass(tmp):
-        weights = np.ptp(tmp.templates_array, axis=1)  # (num_units, num_channels)
-        com_x = (weights * locs[:, 0]).sum(axis=1) / weights.sum(axis=1)
-        com_y = (weights * locs[:, 1]).sum(axis=1) / weights.sum(axis=1)
-        return com_x, com_y
-
-    com_x_before, com_y_before = center_of_mass(templates)
-    com_x_after, com_y_after = center_of_mass(relocated)
-
-    depth_shift = np.abs(com_y_after - com_y_before)
-    lateral_shift = np.abs(com_x_after - com_x_before)
-
-    # allow a small tolerance for interpolation smearing onto discrete channels
-    tol = 2.0
-    assert np.all(depth_shift >= min_displacement - tol)
-    assert np.all(depth_shift <= max_displacement + tol)
-    # the move is along the depth ("y") direction only
-    assert np.all(lateral_shift < 1.0)
 
 
 def test_generate_hybrid_relocate_units():

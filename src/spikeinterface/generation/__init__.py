@@ -11,7 +11,6 @@ from .hybrid_tools import (
     estimate_templates_from_recording,
     select_templates,
     scale_template_to_range,
-    relocate_templates,
 )
 from .noise_tools import generate_noise, NoiseGeneratorRecording, noise_generator_recording
 

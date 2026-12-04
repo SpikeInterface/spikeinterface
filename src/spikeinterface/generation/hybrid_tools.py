@@ -18,7 +18,6 @@ from spikeinterface.generation.drift_tools import (
     generate_drifting_templates_by_interpolation,
     generate_drifting_templates_synthetic,
     make_linear_displacement,
-    move_all_dense_templates_by_displacement,
 )
 
 
@@ -219,105 +218,13 @@ def scale_template_to_range(
     )
 
 
-def relocate_templates(
-    templates: Templates,
-    min_displacement: float,
-    max_displacement: float,
-    margin: float = 0.0,
-    favor_borders: bool = True,
-    depth_direction: Literal["x", "y"] = "y",
-    seed: int | None = None,
-):
-    """
-    Relocates templates to have a minimum and maximum displacement.
-
-    Parameters
-    ----------
-    templates : Templates
-        The input templates
-    min_displacement : float
-        The minimum displacement of the templates
-    max_displacement : float
-        The maximum displacement of the templates
-    margin : float, default: 0.0
-        The margin to keep between the templates and the borders of the probe.
-        If greater than 0, the templates are allowed to go beyond the borders of the probe.
-    favor_borders : bool, default: True
-        If True, the templates are always moved to the borders of the probe if this is
-        possible based on the min_displacement and max_displacement constraints.
-        This avoids a bias in moving templates towards the center of the probe.
-    depth_direction : "x" | "y", default: "y"
-        The direction in which to move the templates. Can be "x" or "y"
-    seed : int or None, default: None
-        Seed for random initialization.
-
-
-    Returns
-    -------
-    Templates
-        The relocated templates.
-    """
-    seed = _ensure_seed(seed)
-
-    main_channel_indices = templates.get_main_channels(outputs="index", with_dict=False)
-    depth_dimension = ["x", "y"].index(depth_direction)
-    channel_depths = templates.get_channel_locations()[:, depth_dimension]
-    unit_depths = channel_depths[main_channel_indices]
-
-    assert margin >= 0, "margin should be positive"
-    top_margin = np.max(channel_depths) + margin
-    bottom_margin = np.min(channel_depths) - margin
-
-    templates_array_moved = np.zeros_like(templates.templates_array, dtype=templates.templates_array.dtype)
-
-    rng = np.random.default_rng(seed)
-    displacements = rng.uniform(low=min_displacement, high=max_displacement, size=templates.num_units)
-    for i in range(templates.num_units):
-        # by default, displacement is positive
-        displacement = displacements[i]
-        unit_depth = unit_depths[i]
-        if not favor_borders:
-            displacement *= rng.choice([-1.0, 1.0])
-            if unit_depth + displacement > top_margin:
-                displacement = -displacement
-            elif unit_depth - displacement < bottom_margin:
-                displacement = -displacement
-        else:
-            # check if depth is closer to top or bottom
-            if unit_depth > (top_margin - bottom_margin) / 2:
-                # if over top margin, move down
-                if unit_depth + displacement > top_margin:
-                    displacement = -displacement
-            else:
-                # if within bottom margin, move down
-                if unit_depth - displacement >= bottom_margin:
-                    displacement = -displacement
-        displacement_vector = np.zeros(2)
-        displacement_vector[depth_dimension] = displacement
-        templates_array_moved[i] = move_all_dense_templates_by_displacement(
-            templates.templates_array[i][None],
-            displacements=displacement_vector[None],
-            source_probe=templates.probe,
-        )[0]
-
-    return Templates(
-        templates_array=templates_array_moved,
-        sampling_frequency=templates.sampling_frequency,
-        nbefore=templates.nbefore,
-        sparsity_mask=templates.sparsity_mask,
-        channel_ids=templates.channel_ids,
-        unit_ids=templates.unit_ids,
-        probe=templates.probe,
-    )
-
-
 def generate_hybrid_recording(
     recording: BaseRecording,
     sorting: BaseSorting | None = None,
     templates: Templates | None = None,
-    relocate_units: bool = True,
     motion: Motion | None = None,
     unit_locations: np.ndarray | None = None,
+    relocate_units: bool = True,
     drift_step_um: float = 1.0,
     amplitude_std: float = 0.05,
     amplitude_factor: np.ndarray | None = None,
@@ -347,16 +254,16 @@ def generate_hybrid_recording(
     templates : Templates | None, default: None
         The templates of units.
         If None they are generated.
+    motion : Motion | None, default: None
+        The motion object to use for the drifting templates.
+    unit_locations : np.array | None, default: None
+        The locations at which the templates should be injected. If not provided, they are randomly generated,
+        unless `relocate_units` is False.
     relocate_units : bool, default: True
         If True and `unit_locations` is None, units are injected at random locations on the recording probe
         (see `generate_unit_locations_kwargs`). If False, the provided templates are injected at their own
         location (main channel). Ignored when `templates` is None, since synthetic templates always need
         generated locations.
-    motion : Motion | None, default: None
-        The motion object to use for the drifting templates.
-    unit_locations : np.array, default: None
-        The locations at which the templates should be injected. If not provided, they are randomly generated,
-        unless `relocate_units` is False.
     drift_step_um : float, default: 1.0
         The step in um to use for the drifting templates.
     amplitude_std : float, default: 0.05
