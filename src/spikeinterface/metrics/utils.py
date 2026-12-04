@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import numpy as np
 from spikeinterface.core.base import unit_period_dtype
 
@@ -27,50 +30,47 @@ def compute_bin_edges_per_unit(sorting, segment_samples, bin_duration_s=1.0, per
         Bin edges for each unit. If concatenated is True, the bin edges are a 1D array.
         If False, the bin edges are a list of arrays, one per segment.
     """
-    bin_edges_for_units = {}
     num_segments = len(segment_samples)
     bin_duration_samples = int(bin_duration_s * sorting.sampling_frequency)
+    segment_starts = np.concatenate([[0], np.cumsum(segment_samples)[:-1]]).astype("int64")
 
-    if periods is not None:
-        for unit_id in sorting.unit_ids:
-            unit_index = sorting.id_to_index(unit_id)
-            periods_unit = periods[periods["unit_index"] == unit_index]
-            bin_edges = []
-            for seg_index in range(num_segments):
-                seg_periods = periods_unit[periods_unit["segment_index"] == seg_index]
-                if len(seg_periods) == 0:
-                    if not concatenated:
-                        bin_edges.append(np.array([]))
-                    continue
-                seg_start = np.sum(segment_samples[:seg_index]) if concatenated else 0
-                bin_edges_segment = []
-                for period in seg_periods:
-                    start_sample = seg_start + period["start_sample_index"]
-                    end_sample = seg_start + period["end_sample_index"]
-                    end_sample = end_sample // bin_duration_samples * bin_duration_samples + 1  # align to bin
-                    bin_edges_segment.extend(np.arange(start_sample, end_sample, bin_duration_samples))
-                bin_edges_segment = np.unique(np.array(bin_edges_segment))
-                if concatenated:
-                    bin_edges.extend(bin_edges_segment)
-                else:
-                    bin_edges.append(bin_edges_segment)
-            bin_edges_for_units[unit_id] = bin_edges
-    else:
-        for unit_id in sorting.unit_ids:
-            bin_edges = []
-            for seg_index in range(num_segments):
-                seg_start = np.sum(segment_samples[:seg_index]) if concatenated else 0
-                seg_end = seg_start + segment_samples[seg_index]
-                # for segments which are not the last, we don't need to correct the end
-                # since the first index of the next segment will be the end of the current segment
-                if seg_index == num_segments - 1:
-                    seg_end = seg_end // bin_duration_samples * bin_duration_samples + 1  # align to bin
-                bin_edges_segment = np.arange(seg_start, seg_end, bin_duration_samples)
-                if concatenated:
-                    bin_edges.extend(bin_edges_segment)
-                else:
-                    bin_edges.append(bin_edges_segment)
-            bin_edges_for_units[unit_id] = bin_edges
+    def join(edges_per_segment):
+        return np.concatenate(edges_per_segment).astype("int64") if concatenated else edges_per_segment
+
+    if periods is None:
+        edges_per_segment = []
+        for seg_index in range(num_segments):
+            seg_start = int(segment_starts[seg_index]) if concatenated else 0
+            seg_end = seg_start + int(segment_samples[seg_index])
+            # for segments which are not the last, we don't need to correct the end
+            # since the first index of the next segment will be the end of the current segment
+            if seg_index == num_segments - 1:
+                seg_end = seg_end // bin_duration_samples * bin_duration_samples + 1  # align to bin
+            edges_per_segment.append(np.arange(seg_start, seg_end, bin_duration_samples, dtype="int64"))
+        # the edges are the same for every unit: share one array
+        shared = join(edges_per_segment)
+        return {unit_id: shared for unit_id in sorting.unit_ids}
+
+    bin_edges_for_units = {}
+    for unit_id in sorting.unit_ids:
+        unit_index = sorting.id_to_index(unit_id)
+        periods_unit = periods[periods["unit_index"] == unit_index]
+        edges_per_segment = []
+        for seg_index in range(num_segments):
+            seg_periods = periods_unit[periods_unit["segment_index"] == seg_index]
+            if len(seg_periods) == 0:
+                if not concatenated:
+                    edges_per_segment.append(np.array([], dtype="int64"))
+                continue
+            seg_start = int(segment_starts[seg_index]) if concatenated else 0
+            edges_per_period = []
+            for period in seg_periods:
+                start_sample = seg_start + int(period["start_sample_index"])
+                end_sample = seg_start + int(period["end_sample_index"])
+                end_sample = end_sample // bin_duration_samples * bin_duration_samples + 1  # align to bin
+                edges_per_period.append(np.arange(start_sample, end_sample, bin_duration_samples, dtype="int64"))
+            edges_per_segment.append(np.unique(np.concatenate(edges_per_period)))
+        bin_edges_for_units[unit_id] = join(edges_per_segment) if edges_per_segment else np.array([], dtype="int64")
     return bin_edges_for_units
 
 
@@ -175,6 +175,24 @@ def group_by_unit(unit_index, num_units):
     return order, bounds
 
 
+# (id(sorting_analyzer), id(periods)) -> (sorting_analyzer, periods, num_spikes), only set inside cache_spike_counts().
+# A ContextVar, so concurrent threads each get their own cache.
+_spike_counts_cache = ContextVar("spike_counts_cache", default=None)
+
+
+@contextmanager
+def cache_spike_counts():
+    """
+    Count the spikes of each (analyzer, periods) once within the context, instead of once per metric.
+    The cache holds references to the analyzer and periods, so their ids cannot be reused while it is alive.
+    """
+    token = _spike_counts_cache.set(_spike_counts_cache.get() if _spike_counts_cache.get() is not None else {})
+    try:
+        yield
+    finally:
+        _spike_counts_cache.reset(token)
+
+
 def count_num_spikes_per_unit_batched(sorting_analyzer, periods=None, max_spikes_per_batch=1_000_000):
     """
     Count the spikes of each unit (optionally within periods), reading the spike vector in batches.
@@ -184,10 +202,16 @@ def count_num_spikes_per_unit_batched(sorting_analyzer, periods=None, max_spikes
     num_spikes : np.ndarray
         The number of spikes for each unit index.
     """
+    cache = _spike_counts_cache.get()
+    key = (id(sorting_analyzer), id(periods))
+    if cache is not None and key in cache:
+        return cache[key][2].copy()
     num_units = len(sorting_analyzer.unit_ids)
     num_spikes = np.zeros(num_units, dtype="int64")
     for _, _, unit_index, _ in iter_spike_batches(sorting_analyzer, max_spikes_per_batch, periods=periods):
         num_spikes += np.bincount(unit_index, minlength=num_units)
+    if cache is not None:
+        cache[key] = (sorting_analyzer, periods, num_spikes.copy())
     return num_spikes
 
 

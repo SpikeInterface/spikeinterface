@@ -43,23 +43,51 @@ def _get_num_spikes_dict(sorting_analyzer, periods, max_spikes_per_batch):
     return dict(zip(sorting_analyzer.unit_ids, counts))
 
 
+def _bin_indices(edges, times):
+    """Bin index of each time, as np.histogram: bin i is [edges[i], edges[i + 1]), the last bin includes its right edge."""
+    bins = np.searchsorted(edges, times, side="right") - 1
+    bins[times == edges[-1]] = edges.size - 2
+    return bins
+
+
 def _histogram_spikes_per_unit(sorting_analyzer, bin_edges_per_unit, periods, max_spikes_per_batch):
-    """Spike counts of each unit in its (concatenated across segments) bins, accumulated batch by batch."""
+    """
+    Spike counts of each unit in its (concatenated across segments) bins, accumulated batch by batch.
+    The cost is per spike (searchsorted), not per bin, so it stays linear in the recording duration.
+    """
     unit_ids = sorting_analyzer.unit_ids
+    num_units = len(unit_ids)
     segment_offsets = np.cumsum(
         [0] + [sorting_analyzer.get_num_samples(i) for i in range(sorting_analyzer.get_num_segments())]
     )
-    bin_edges_per_unit = {unit_id: np.asarray(bin_edges_per_unit[unit_id]) for unit_id in unit_ids}
-    counts = {unit_id: np.zeros(max(bin_edges_per_unit[unit_id].size - 1, 0), dtype="int64") for unit_id in unit_ids}
+    if periods is None:
+        # same edges for every unit: bin all spikes of a batch at once
+        edges = np.asarray(bin_edges_per_unit[unit_ids[0]], dtype="int64")
+        num_bins = max(edges.size - 1, 0)
+        counts = np.zeros((num_units, num_bins), dtype="int32")
+        if num_bins > 0:
+            flat_counts = counts.reshape(-1)
+            for segment_index, sample_index, unit_index, _ in iter_spike_batches(
+                sorting_analyzer, max_spikes_per_batch
+            ):
+                bins = _bin_indices(edges, sample_index + segment_offsets[segment_index])
+                keep = (bins >= 0) & (bins < num_bins)
+                np.add.at(flat_counts, unit_index[keep].astype("int64") * num_bins + bins[keep], 1)
+        return dict(zip(unit_ids, counts))
+
+    edges = {unit_id: np.asarray(bin_edges_per_unit[unit_id], dtype="int64") for unit_id in unit_ids}
+    counts = {unit_id: np.zeros(max(edges[unit_id].size - 1, 0), dtype="int32") for unit_id in unit_ids}
     for segment_index, sample_index, unit_index, _ in iter_spike_batches(
         sorting_analyzer, max_spikes_per_batch, periods
     ):
-        order, bounds = group_by_unit(unit_index, len(unit_ids))
+        order, bounds = group_by_unit(unit_index, num_units)
         for u in np.flatnonzero(np.diff(bounds)):
-            unit_id = unit_ids[u]
-            if counts[unit_id].size > 0:
-                spike_train = sample_index[order[bounds[u] : bounds[u + 1]]] + segment_offsets[segment_index]
-                counts[unit_id] += np.histogram(spike_train, bins=bin_edges_per_unit[unit_id])[0]
+            unit_counts = counts[unit_ids[u]]
+            if unit_counts.size == 0:
+                continue
+            spike_train = sample_index[order[bounds[u] : bounds[u + 1]]] + segment_offsets[segment_index]
+            bins = _bin_indices(edges[unit_ids[u]], spike_train)
+            np.add.at(unit_counts, bins[(bins >= 0) & (bins < unit_counts.size)], 1)
     return counts
 
 
@@ -940,7 +968,6 @@ def compute_firing_ranges(
         bin_duration_s=bin_size_s,
     )
     spike_counts = _histogram_spikes_per_unit(sorting_analyzer, bin_edges_per_unit, periods, max_spikes_per_batch)
-    firing_rate_histograms = {unit_id: spike_counts[unit_id] / bin_size_s for unit_id in unit_ids}
 
     # finally we compute the percentiles
     firing_ranges = {}
@@ -950,9 +977,9 @@ def compute_firing_ranges(
             failed_units.append(unit_id)
             firing_ranges[unit_id] = np.nan
             continue
-        firing_ranges[unit_id] = np.percentile(firing_rate_histograms[unit_id], percentiles[1]) - np.percentile(
-            firing_rate_histograms[unit_id], percentiles[0]
-        )
+        # percentiles are linear, so take them on the counts and divide once (no float copy of the counts)
+        low, high = np.percentile(spike_counts[unit_id], [percentiles[0], percentiles[1]])
+        firing_ranges[unit_id] = (high - low) / bin_size_s
     if len(failed_units) > 0:
         warnings.warn(
             f"Firing range could not be computed for units {failed_units} "

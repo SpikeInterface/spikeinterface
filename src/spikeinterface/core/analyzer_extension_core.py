@@ -1301,41 +1301,45 @@ class BaseMetricExtension(AnalyzerExtension):
 
         run_times = {}
 
-        for metric_name in metric_names:
-            metric = self.get_metric_by_name(metric_name)
-            column_names = list(metric.metric_columns.keys())
-            import time
+        from spikeinterface.metrics.utils import cache_spike_counts
 
-            t_start = time.perf_counter()
-            try:
-                metric_params = self.params["metric_params"].get(metric_name, {})
-                if metric.supports_spike_batches and "max_spikes_per_batch" in self.params:
-                    metric_params = dict(metric_params, max_spikes_per_batch=self.params["max_spikes_per_batch"])
+        # batched metrics count spikes per unit: do it once for all metrics
+        with cache_spike_counts():
+            for metric_name in metric_names:
+                metric = self.get_metric_by_name(metric_name)
+                column_names = list(metric.metric_columns.keys())
+                import time
 
-                res = metric.compute(
-                    sorting_analyzer,
-                    unit_ids=unit_ids,
-                    metric_params=metric_params,
-                    tmp_data=tmp_data,
-                    job_kwargs=job_kwargs,
-                    periods=periods,
-                )
-            except Exception as e:
-                warnings.warn(f"Error computing metric {metric_name}: {e}")
-                if len(column_names) == 1:
-                    res = {unit_id: np.nan for unit_id in unit_ids}
+                t_start = time.perf_counter()
+                try:
+                    metric_params = self.params["metric_params"].get(metric_name, {})
+                    if metric.supports_spike_batches and "max_spikes_per_batch" in self.params:
+                        metric_params = dict(metric_params, max_spikes_per_batch=self.params["max_spikes_per_batch"])
+
+                    res = metric.compute(
+                        sorting_analyzer,
+                        unit_ids=unit_ids,
+                        metric_params=metric_params,
+                        tmp_data=tmp_data,
+                        job_kwargs=job_kwargs,
+                        periods=periods,
+                    )
+                except Exception as e:
+                    warnings.warn(f"Error computing metric {metric_name}: {e}")
+                    if len(column_names) == 1:
+                        res = {unit_id: np.nan for unit_id in unit_ids}
+                    else:
+                        res = namedtuple("MetricResult", column_names)(*([np.nan] * len(column_names)))
+                t_end = time.perf_counter()
+                run_times[metric_name] = t_end - t_start
+
+                # res is a namedtuple with several dictionary entries (one per column)
+                if isinstance(res, dict):
+                    column_name = column_names[0]
+                    metrics.loc[unit_ids, column_name] = pd.Series(res)
                 else:
-                    res = namedtuple("MetricResult", column_names)(*([np.nan] * len(column_names)))
-            t_end = time.perf_counter()
-            run_times[metric_name] = t_end - t_start
-
-            # res is a namedtuple with several dictionary entries (one per column)
-            if isinstance(res, dict):
-                column_name = column_names[0]
-                metrics.loc[unit_ids, column_name] = pd.Series(res)
-            else:
-                for i, col in enumerate(res._fields):
-                    metrics.loc[unit_ids, col] = pd.Series(res[i])
+                    for i, col in enumerate(res._fields):
+                        metrics.loc[unit_ids, col] = pd.Series(res[i])
 
         metrics = self._cast_metrics(metrics)
 
