@@ -546,6 +546,15 @@ class TestSortingTimeNoRecording:
         spike_times = sorting.get_unit_spike_train(unit_id, segment_index=0, return_times=True)
         assert np.allclose(spike_times, original_times + 5.0)
 
+    def test_time_to_sample_index_array(self):
+        """Without a recording, time_to_sample_index must accept arrays, as it does with one."""
+        sorting = generate_sorting(num_units=5, durations=[10], t_starts=[100.0])
+        unit_id = sorting.unit_ids[0]
+        spike_frames = sorting.get_unit_spike_train(unit_id, segment_index=0)
+        spike_times = sorting.get_unit_spike_train(unit_id, segment_index=0, return_times=True)
+
+        assert np.array_equal(sorting.time_to_sample_index(spike_times, segment_index=0), spike_frames)
+
 
 class TestSortingTimeWithRecording:
     """

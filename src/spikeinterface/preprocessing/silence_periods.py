@@ -2,7 +2,7 @@ import numpy as np
 
 
 from spikeinterface.core.base import base_period_dtype
-from spikeinterface.core.core_tools import define_function_handling_dict_from_class
+from spikeinterface.core.core_tools import define_function_handling_dict_from_class, _ensure_seed
 from spikeinterface.core.recording_tools import get_noise_levels, get_chunk_with_margin
 from spikeinterface.core.generate import MockRecording
 
@@ -43,7 +43,7 @@ class SilencedPeriodsRecording(BasePreprocessor):
         Random seed for the noise fill (only used when ``mode="noise"``): both the
         per-channel noise-level estimation (`spikeinterface.core.get_noise_levels`) and
         the generated noise. Takes precedence over ``noise_levels_kwargs["random_slices_kwargs"]["seed"]``
-        if present.
+        if present. If None, a seed is drawn and stored with the recording, so its copies generate the same noise.
     **noise_levels_kwargs : Keyword arguments for `spikeinterface.core.get_noise_levels()` function
 
     Returns
@@ -104,18 +104,19 @@ class SilencedPeriodsRecording(BasePreprocessor):
         assert mode in available_modes, f"mode {mode} is not an available mode: {available_modes}"
 
         if mode in ["noise"]:
+            seed = _ensure_seed(seed)
             if noise_levels is None:
                 random_slices_kwargs = noise_levels_kwargs.pop("random_slices_kwargs", {}).copy()
                 random_slices_kwargs["seed"] = seed
                 noise_levels = get_noise_levels(
-                    recording, return_in_uV=False, random_slices_kwargs=random_slices_kwargs
+                    recording, return_in_uV=False, random_slices_kwargs=random_slices_kwargs, **noise_levels_kwargs
                 )
 
             mock_noise = MockRecording(
                 num_channels=recording.get_num_channels(),
                 sampling_frequency=recording.sampling_frequency,
                 durations=[recording.select_segments(i).get_duration() for i in range(recording.get_num_segments())],
-                dtype=recording.dtype,
+                dtype=recording.dtype if recording.dtype in (np.float32, np.float64) else "float32",
                 seed=seed,
                 strategy="on_the_fly",
                 noise_block_size=int(recording.sampling_frequency),
