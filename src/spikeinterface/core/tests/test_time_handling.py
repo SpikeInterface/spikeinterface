@@ -464,6 +464,23 @@ def test_shift_times_with_None_as_t_start():
     assert recording.get_start_time() == 1.0
 
 
+def test_times_kwargs_preserved_after_reload(tmp_path):
+    """Times modified in memory must survive multiple to_dict()/load() round trips,
+    also when the recording is the parent of another one."""
+    recording = generate_recording(num_channels=4, durations=[1.0])
+    times = 10.0 + np.arange(recording.get_num_samples()) / recording.sampling_frequency
+    recording.set_times(times)
+    # the saved folder stores the time vector, which reset_times() must override
+    recording = recording.save(folder=tmp_path / "rec")
+    recording.reset_times()
+
+    loaded = si.load(recording.to_dict(recursive=True))
+    child = loaded.select_channels(loaded.channel_ids[:2])
+    reloaded = si.load(child.to_dict(recursive=True))
+    assert not reloaded.has_time_vector(0)
+    assert reloaded.get_start_time(0) == 0.0
+
+
 def test_get_times_with_time_vector_slicing():
     sampling_frequency = 10_000.0
     recording = generate_recording(durations=[1.0], num_channels=3, sampling_frequency=sampling_frequency)
