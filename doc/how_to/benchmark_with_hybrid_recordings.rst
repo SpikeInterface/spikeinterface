@@ -15,7 +15,7 @@ Importantly, recordings from long-shank probes, such as Neuropixels,
 usually experience drifts. Such drifts have to be taken into account in
 order to smoothly inject spikes into the recording.
 
-.. code::
+.. code:: ipython3
 
     import spikeinterface as si
     import spikeinterface.extractors as se
@@ -29,11 +29,11 @@ order to smoothly inject spikes into the recording.
     import matplotlib.pyplot as plt
     from pathlib import Path
 
-.. code::
+.. code:: ipython3
 
     %matplotlib inline
 
-.. code::
+.. code:: ipython3
 
     si.set_global_job_kwargs(n_jobs=16)
 
@@ -43,12 +43,12 @@ acquired by Nick Steinmetz and available
 triangular motion was imposed to the recording by moving the probe up
 and down with a micro-manipulator.
 
-.. code::
+.. code:: ipython3
 
     workdir = Path("/ssd980/working/hybrid/steinmetz_imposed_motion")
     workdir.mkdir(exist_ok=True)
 
-.. code::
+.. code:: ipython3
 
     recording_np1_imposed = se.read_spikeglx("/hdd1/data/spikeglx/nick-steinmetz/dataset1/p1_g0_t0/", stream_id="imec0.ap")
     recording_preproc = spre.highpass_filter(recording_np1_imposed)
@@ -56,7 +56,7 @@ and down with a micro-manipulator.
 
 To visualize the drift, we can estimate the motion and plot it:
 
-.. code::
+.. code:: ipython3
 
     # to correct for drift, we need a float dtype
     recording_preproc = spre.astype(recording_preproc, "float")
@@ -65,25 +65,7 @@ To visualize the drift, we can estimate the motion and plot it:
     )
 
 
-
-.. parsed-literal::
-
-    noise_level (workers: 16 processes fork):   0%|          | 0/20 [00:00<?, ?it/s]
-
-
-
-.. parsed-literal::
-
-    detect and localize (workers: 4 processes fork):   0%|          | 0/1958 [00:00<?, ?it/s]
-
-
-
-.. parsed-literal::
-
-    pairwise displacement:   0%|          | 0/9 [00:00<?, ?it/s]
-
-
-.. code::
+.. code:: ipython3
 
     ax = sw.plot_drift_raster_map(
         peaks=motion_info["peaks"],
@@ -102,7 +84,7 @@ To visualize the drift, we can estimate the motion and plot it:
 Retrieve templates from database
 --------------------------------
 
-.. code::
+.. code:: ipython3
 
     templates_info = sgen.fetch_templates_database_info()
 
@@ -120,7 +102,7 @@ Retrieve templates from database
           dtype='str')
 
 
-.. code::
+.. code:: ipython3
 
     available_brain_areas = np.unique(templates_info.brain_area)
     print(f"Available brain areas: {available_brain_areas}")
@@ -155,7 +137,7 @@ Retrieve templates from database
 Let’s perform a query: templates from visual brain regions and at the
 “top” of the probe
 
-.. code::
+.. code:: ipython3
 
     target_area = ["VISa5", "VISa6a", "VISp5", "VISp6a", "VISrl6b"]
     minimum_depth = 1500
@@ -173,7 +155,7 @@ Let’s perform a query: templates from visual brain regions and at the
 
 We can now retrieve the selected templates as a ``Templates`` object:
 
-.. code::
+.. code:: ipython3
 
     templates_selected = sgen.query_templates_from_database(templates_selected_info, verbose=True)
     print(templates_selected)
@@ -190,15 +172,14 @@ We can now retrieve the selected templates as a ``Templates`` object:
 While we selected templates from a target aread and at certain depths,
 we can see that the template amplitudes are quite large. This will make
 spike sorting easy… we can further manipulate the ``Templates`` by
-rescaling, relocating, or further selections with the
-``sgen.scale_template_to_range``, and
-``sgen.select_templates`` functions.
+rescaling, or further selections with the
+``sgen.scale_template_to_range``, and ``sgen.select_templates``
+functions.
 
 In our case, let’s rescale the amplitudes between 50 and 150
-:math:`\mu`\ V and relocate them towards the bottom half of the probe,
-where the activity looks interesting!
+:math:`\mu`\ V and inject them at random locations on the probe!
 
-.. code::
+.. code:: ipython3
 
     min_amplitude = 50
     max_amplitude = 150
@@ -210,7 +191,7 @@ where the activity looks interesting!
 
 Let’s plot the selected templates:
 
-.. code::
+.. code:: ipython3
 
     sparsity_plot = si.compute_sparsity(templates_scaled, peak_sign="both", amplitude_mode="extremum")
     fig = plt.figure(figsize=(10, 10))
@@ -235,13 +216,15 @@ drifts when injecting hybrid spikes.
 -  For the second recording, we will pass and account for the estimated
    motion (``recording_hybrid_with_drift``).
 
-Since we already relocated the templates, we use
-``relocate_units=False`` to inject them at their current location.
+.. code:: ipython3
 
-.. code::
-
+    # we keep units within the lateral extent of the probe (`margin_um=(0, 10)`), since templates
+    # cannot be interpolated outside of the columns of the source probe
     recording_hybrid_ignore_drift, sorting_hybrid = sgen.generate_hybrid_recording(
-        recording=recording_preproc, templates=templates_scaled, seed=2308
+        recording=recording_preproc,
+        templates=templates_scaled,
+        generate_unit_locations_kwargs=dict(margin_um=(0.0, 10.0), minimum_z=5.0, maximum_z=50.0, minimum_distance=20),
+        seed=2308,
     )
     recording_hybrid_ignore_drift
 
@@ -599,16 +582,16 @@ Since we already relocated the templates, we use
 
 
 
-.. code::
+.. code:: ipython3
 
-    # by passing the `sorting_hybrid` object, we make sure that injected spikes are the same
+    # by passing the `sorting_hybrid` object and its unit locations, we make sure that injected spikes are the same
     # this will take a bit more time because it's interpolating the templates to account for drifts
     recording_hybrid_with_drift, sorting_hybrid = sgen.generate_hybrid_recording(
         recording=recording_preproc,
-        templates=templates_relocated,
+        templates=templates_scaled,
         motion=motion_info["motion"],
         sorting=sorting_hybrid,
-        relocate_units=False,
+        unit_locations=sorting_hybrid.get_property("gt_unit_locations"),
         seed=2308,
     )
     recording_hybrid_with_drift
@@ -970,7 +953,7 @@ Since we already relocated the templates, we use
 We can use the ``SortingAnalyzer`` to estimate spike locations and plot
 them:
 
-.. code::
+.. code:: ipython3
 
     # construct analyzers and compute spike locations
     analyzer_hybrid_ignore_drift = si.create_sorting_analyzer(sorting_hybrid, recording_hybrid_ignore_drift)
@@ -983,40 +966,9 @@ them:
 
 
 
-.. parsed-literal::
-
-    estimate_templates_with_accumulator (workers: 16 processes fork):   0%|          | 0/1958 [00:00<?, ?it/s]
-
-
-
-.. parsed-literal::
-
-    spike_locations (workers: 16 processes fork):   0%|          | 0/1958 [00:00<?, ?it/s]
-
-
-
-.. parsed-literal::
-
-    estimate_templates_with_accumulator (workers: 16 processes fork):   0%|          | 0/1958 [00:00<?, ?it/s]
-
-
-
-.. parsed-literal::
-
-    spike_locations (workers: 16 processes fork):   0%|          | 0/1958 [00:00<?, ?it/s]
-
-
-
-
-.. parsed-literal::
-
-    <spikeinterface.postprocessing.spike_locations.ComputeSpikeLocations at 0x7f4788533250>
-
-
-
 Let’s plot the added hybrid spikes using the drift maps:
 
-.. code::
+.. code:: ipython3
 
     fig, axs = plt.subplots(ncols=2, figsize=(10, 7), sharex=True, sharey=True)
     _ = sw.plot_drift_raster_map(
@@ -1056,14 +1008,6 @@ Let’s plot the added hybrid spikes using the drift maps:
 
 
 
-
-.. parsed-literal::
-
-    (500.0, 2500.0)
-
-
-
-
 .. image:: benchmark_with_hybrid_recordings_files/benchmark_with_hybrid_recordings_27_1.png
 
 
@@ -1080,7 +1024,7 @@ spike sorters:
 -  ``Lupin``
 -  ``Spyking-CIRCUS 2``
 
-.. code::
+.. code:: ipython3
 
     # to speed up computations, let's first dump the recording to binary
     recording_hybrid_bin = recording_hybrid_with_drift.save(
@@ -1089,7 +1033,8 @@ spike sorters:
         overwrite=True
     )
 
-.. code::
+
+.. code:: ipython3
 
     datasets = {
         "hybrid": (recording_hybrid_bin, sorting_hybrid),
@@ -1115,18 +1060,21 @@ spike sorters:
         },
     }
 
-.. code::
+.. code:: ipython3
 
     study_folder = workdir / "gt_study"
 
     study = SorterStudy.create(study_folder, datasets=datasets, cases=cases)
 
-.. code::
+
+
+.. code:: ipython3
 
     # run the spike sorting jobs
     study.run(verbose=False, keep=True)
 
-.. code::
+
+.. code:: ipython3
 
     # run the comparisons
     study.compute_results(exhaustive_gt=False)
@@ -1141,7 +1089,7 @@ recall.
 In the following plot, the x axis is the unit index, while the y axis is
 the performance metric. The units are sorted by performance.
 
-.. code::
+.. code:: ipython3
 
     fig_perf = study.plot_performances_ordered(figsize=(12, 7))
 
@@ -1154,12 +1102,11 @@ From the performance plots, we can see that ``Kilosort4`` and ``Lupin``
 both perform well on this drifting recording, while ``SpyKING CIRCUS 2``
 finds fewer hybrid units.
 
-``Kilosort4`` finds the most units with an accuracy greater than 80% (47
-out of 68), followed by ``Lupin`` (38) and ``SpyKING CIRCUS 2`` (24).
+``Kilosort4`` finds the most units with an accuracy greater than 80% (48
+out of 68), followed by ``Lupin`` (37) and ``SpyKING CIRCUS 2`` (31).
 ``Lupin`` has the highest precision (it rarely finds spikes when it
-shouldn’t) and matches the most hybrid units overall (60 with an
-accuracy above 50%), but with a lower recall (finding all spikes in the
-ground truth) on the harder units.
+shouldn’t), but a lower recall (finding all spikes in the ground truth)
+than ``Kilosort4`` on the harder units.
 
 Note that we enabled motion correction for ``Lupin``
 (``apply_motion_correction=True``), which is off by default: on a
@@ -1168,7 +1115,7 @@ drifting recording like this one, it is essential to correct for motion!
 In this example, we showed how to:
 
 -  Access and fetch templates from the SpikeInterface template database
--  Manipulate templates (scaling/relocating)
+-  Manipulate templates (scaling)
 -  Construct hybrid recordings accounting for drifts
 -  Use the ``SorterStudy`` to benchmark different sorters
 

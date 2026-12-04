@@ -94,9 +94,8 @@ print(templates_selected)
 
 # While we selected templates from a target aread and at certain depths, we can see that the template amplitudes are quite large. This will make spike sorting easy... we can further manipulate the `Templates` by rescaling, or further selections with the `sgen.scale_template_to_range`, and `sgen.select_templates` functions.
 #
-# In our case, let's rescale the amplitudes between 50 and 150 $\mu$V and relocate them towards the bottom half of the probe, where the activity looks interesting!
+# In our case, let's rescale the amplitudes between 50 and 150 $\mu$V and inject them at random locations on the probe!
 
-# +
 min_amplitude = 50
 max_amplitude = 150
 templates_scaled = sgen.scale_template_to_range(
@@ -105,7 +104,6 @@ templates_scaled = sgen.scale_template_to_range(
     max_amplitude=max_amplitude
 )
 
-# -
 
 # Let's plot the selected templates:
 
@@ -123,20 +121,24 @@ w.figure.subplots_adjust(wspace=0.5, hspace=0.7)
 # - For the first recording we will not pass the estimated motion (`recording_hybrid_ignore_drift`).
 # - For the second recording, we will pass and account for the estimated motion (`recording_hybrid_with_drift`).
 
-
+# we keep units within the lateral extent of the probe (`margin_um=(0, 10)`), since templates
+# cannot be interpolated outside of the columns of the source probe
 recording_hybrid_ignore_drift, sorting_hybrid = sgen.generate_hybrid_recording(
-    recording=recording_preproc, templates=templates_scaled, seed=2308
+    recording=recording_preproc,
+    templates=templates_scaled,
+    generate_unit_locations_kwargs=dict(margin_um=(0.0, 10.0), minimum_z=5.0, maximum_z=50.0, minimum_distance=20),
+    seed=2308,
 )
 recording_hybrid_ignore_drift
 
-# by passing the `sorting_hybrid` object, we make sure that injected spikes are the same
+# by passing the `sorting_hybrid` object and its unit locations, we make sure that injected spikes are the same
 # this will take a bit more time because it's interpolating the templates to account for drifts
 recording_hybrid_with_drift, sorting_hybrid = sgen.generate_hybrid_recording(
     recording=recording_preproc,
     templates=templates_scaled,
     motion=motion_info["motion"],
     sorting=sorting_hybrid,
-    relocate_units=False,
+    unit_locations=sorting_hybrid.get_property("gt_unit_locations"),
     seed=2308,
 )
 recording_hybrid_with_drift
@@ -257,8 +259,8 @@ fig_perf = study.plot_performances_ordered(figsize=(12, 7))
 
 # From the performance plots, we can see that `Kilosort4` and `Lupin` both perform well on this drifting recording, while `SpyKING CIRCUS 2` finds fewer hybrid units.
 #
-# `Kilosort4` finds the most units with an accuracy greater than 80% (47 out of 68), followed by `Lupin` (38) and `SpyKING CIRCUS 2` (24).
-# `Lupin` has the highest precision (it rarely finds spikes when it shouldn't) and matches the most hybrid units overall (60 with an accuracy above 50%), but with a lower recall (finding all spikes in the ground truth) on the harder units.
+# `Kilosort4` finds the most units with an accuracy greater than 80% (48 out of 68), followed by `Lupin` (37) and `SpyKING CIRCUS 2` (31).
+# `Lupin` has the highest precision (it rarely finds spikes when it shouldn't), but a lower recall (finding all spikes in the ground truth) than `Kilosort4` on the harder units.
 #
 # Note that we enabled motion correction for `Lupin` (`apply_motion_correction=True`), which is off by default: on a drifting recording like this one, it is essential to correct for motion!
 #
@@ -266,7 +268,7 @@ fig_perf = study.plot_performances_ordered(figsize=(12, 7))
 # In this example, we showed how to:
 #
 # - Access and fetch templates from the SpikeInterface template database
-# - Manipulate templates (scaling/relocating)
+# - Manipulate templates (scaling)
 # - Construct hybrid recordings accounting for drifts
 # - Use the `SorterStudy` to benchmark different sorters
 #
