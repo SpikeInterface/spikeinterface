@@ -976,6 +976,8 @@ class BaseRecording(BaseExtractor, TimeSeries):
                 self.segments[segment_index]._sampling_frequency = times_kwargs["sampling_frequency"]
                 self.segments[segment_index]._t_start = times_kwargs["t_start"]
                 self.segments[segment_index]._time_vector = times_kwargs["time_vector"]
+            # keep the flag so that times are dumped again by a subsequent to_dict()
+            self._time_info_modified = True
 
     def _extra_metadata_copy(self, other):
         if self._probegroup is not None:
