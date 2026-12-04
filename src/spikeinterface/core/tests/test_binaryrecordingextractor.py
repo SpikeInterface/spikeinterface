@@ -1,3 +1,5 @@
+import pickle
+
 import pytest
 import numpy as np
 from pathlib import Path
@@ -152,3 +154,59 @@ def test_num_chan_backward_compatibility_within_same_version(tmp_path):
 
 if __name__ == "__main__":
     test_BinaryRecordingExtractor()
+
+
+@pytest.mark.parametrize("time_axis", [0, 1])
+def test_cache_false_matches_cache_true(tmp_path, time_axis):
+    num_channels = 5
+    num_samples = 3001
+    file_offset = 13
+    dtype = "int16"
+    data = np.random.default_rng(0).integers(-1000, 1000, size=(num_samples, num_channels), dtype=dtype)
+    file_path = tmp_path / "traces.raw"
+    with open(file_path, "wb") as f:
+        f.write(b"\0" * file_offset)
+        f.write((data if time_axis == 0 else data.T.copy()).tobytes())
+
+    kwargs = dict(
+        file_paths=file_path,
+        sampling_frequency=30_000.0,
+        num_channels=num_channels,
+        dtype=dtype,
+        time_axis=time_axis,
+        file_offset=file_offset,
+    )
+    rec_cached = BinaryRecordingExtractor(**kwargs)
+    rec_uncached = BinaryRecordingExtractor(**kwargs, cache=False)
+    assert rec_uncached._kwargs["cache"] is False
+
+    channel_ids = rec_cached.channel_ids[[0, 2, 4]]
+    for start_frame, end_frame, ids in [
+        (None, None, None),
+        (5, 2049, None),
+        (2000, num_samples, channel_ids),
+    ]:
+        expected = rec_cached.get_traces(start_frame=start_frame, end_frame=end_frame, channel_ids=ids)
+        traces = rec_uncached.get_traces(start_frame=start_frame, end_frame=end_frame, channel_ids=ids)
+        np.testing.assert_array_equal(traces, expected)
+        assert traces.flags.writeable == expected.flags.writeable
+    np.testing.assert_array_equal(rec_uncached.get_traces(), data)
+
+    # the flag survives a dump/load round trip
+    rec_loaded = BaseExtractor.from_dict(rec_uncached.to_dict())
+    assert rec_loaded._recording_segments[0].cache is False
+
+
+def test_save_binary_cache_false(tmp_path):
+    recording = MockRecording(num_channels=4, sampling_frequency=10_000.0, durations=[0.5])
+    saved = recording.save(folder=tmp_path / "binary", cache=False)
+    assert saved._recording_segments[0].cache is False
+    np.testing.assert_array_equal(saved.get_traces(), recording.get_traces())
+
+
+def test_set_cache_survives_pickling(tmp_path):
+    recording = MockRecording(num_channels=4, sampling_frequency=10_000.0, durations=[0.5])
+    saved = recording.save(folder=tmp_path / "binary")
+    saved.set_cache(False)
+    reloaded = pickle.loads(pickle.dumps(saved))
+    assert not any(segment.cache for segment in reloaded._recording_segments)
