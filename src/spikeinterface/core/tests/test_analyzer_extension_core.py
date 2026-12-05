@@ -104,6 +104,12 @@ def test_ComputeRandomSpikes(format, sparse, create_cache_folder):
 
     _check_result_extension(sorting_analyzer, "random_spikes", cache_folder)
 
+    ext = sorting_analyzer.compute(
+        "random_spikes", method="percentage", percentage=0.1, max_spikes_per_unit=10_000, seed=2205
+    )
+    num_spikes = sorting_analyzer.sorting.count_num_spikes_per_unit(outputs="array")
+    assert ext.data["random_spikes_indices"].size == np.sum((num_spikes * 0.1).astype(int))
+
 
 @pytest.mark.parametrize("format", ["memory", "binary_folder", "zarr"])
 @pytest.mark.parametrize("sparse", [True, False])
