@@ -425,6 +425,8 @@ class InterpolateMotionRecording(BasePreprocessor):
             if isinstance(interpolation_time_bin_centers_s, list):
                 # time bins reloaded from json are lists
                 interpolation_time_bin_centers_s = [np.asarray(bins) for bins in interpolation_time_bin_centers_s]
+            if isinstance(interpolation_time_bin_edges_s, list):
+                interpolation_time_bin_edges_s = [np.asarray(bins) for bins in interpolation_time_bin_edges_s]
             interpolation_time_bin_centers_s, interpolation_time_bin_edges_s = ensure_time_bins(
                 interpolation_time_bin_centers_s, interpolation_time_bin_edges_s
             )
@@ -468,6 +470,8 @@ class InterpolateMotionRecording(BasePreprocessor):
             p=p,
             num_closest=num_closest,
             interpolation_time_bin_centers_s=interpolation_time_bin_centers_s,
+            interpolation_time_bin_edges_s=interpolation_time_bin_edges_s,
+            interpolation_time_bin_size_s=interpolation_time_bin_size_s,
             dtype=dtype_.str,
         )
         self._kwargs.update(spatial_interpolation_kwargs)
