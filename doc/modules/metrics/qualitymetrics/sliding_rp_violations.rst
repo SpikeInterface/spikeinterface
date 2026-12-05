@@ -9,8 +9,14 @@ Bins of 0.25ms are used in the [IBL]_ implementation.
 For each bin, this maximum value is compared with that observed in the recording.
 
 In the [IBL]_ implementation, a threshold is imposed and a binary value returned (based on whether the unit 'passes' the metric).
-The SpikeInterface implementation, instead, returns the minimum contamination with at least 90% confidence.
+The SpikeInterface implementation, instead, returns the minimum contamination with at least 90% confidence (set with :code:`confidence`).
 This contamination value is between 0 and 1.
+
+A sorter does not return two spikes of one unit closer than some period, the censored period (for example because it removes duplicates).
+The correlogram is empty there whatever the contamination, so counting that stretch as part of each refractory period makes the contamination read low.
+:code:`exclude_ref_period_below_ms` does not correct this, since it only removes short refractory periods from the test.
+With :code:`censored_period_ms`, violations are counted and expected only from the censored period on, as in :code:`rp_violation`.
+The censored period that matters is the one the sorter actually imposes, which can be longer than its parameter.
 
 Expectation and use
 -------------------
