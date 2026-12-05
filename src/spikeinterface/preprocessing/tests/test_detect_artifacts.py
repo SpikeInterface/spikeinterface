@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 
 from spikeinterface.core import NumpyRecording
@@ -382,9 +384,16 @@ def test_detect_and_remove_artifacts():
         method_kwargs=dict(saturation_threshold_uV=sat_value * 0.98),
         job_kwargs=job_kwargs,
         mode="apodization",
-        apodization=101,
+        apodization_samples=101,
     )
     assert np.all(tapered.get_traces(start_frame=sat_start - 50, end_frame=sat_start - 49) == 0)
+    # recordings saved before 0.107.0 store the taper length as `apodization`
+    old_dict = tapered.to_dict()
+    old_dict["kwargs"]["apodization"] = old_dict["kwargs"].pop("apodization_samples")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        reloaded = load(old_dict)
+    assert np.array_equal(reloaded.get_traces(), tapered.get_traces())
 
     # recording_to_detect: detect on raw recording, silence a separate (processed) recording
     # We use the same recording here just to exercise the code path
