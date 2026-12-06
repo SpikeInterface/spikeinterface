@@ -648,6 +648,30 @@ class TestWidgets(unittest.TestCase):
             if backend not in self.skip_backends:
                 sw.plot_unit_presence(self.sorting)
 
+    def test_plot_unit_presence_time_axis(self):
+        from spikeinterface.core import generate_sorting
+
+        test_cases = [
+            (10.0, 30000.0),
+            (60.0, 24414.0625),
+        ]
+
+        for duration, sampling_frequency in test_cases:
+            sorting = generate_sorting(
+                num_units=4,
+                durations=[duration],
+                sampling_frequency=sampling_frequency,
+                seed=0,
+            )
+
+            widget = sw.plot_unit_presence(sorting, backend="matplotlib")
+
+            x_min, x_max = widget.ax.get_xlim()
+
+            self.assertAlmostEqual(x_min, 0.0)
+            self.assertAlmostEqual(x_max, duration, delta=0.1)
+
+
     def test_plot_peak_activity(self):
         possible_backends = list(sw.PeakActivityMapWidget.get_possible_backends())
         for backend in possible_backends:
