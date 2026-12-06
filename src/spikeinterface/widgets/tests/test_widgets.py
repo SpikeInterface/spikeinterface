@@ -671,7 +671,6 @@ class TestWidgets(unittest.TestCase):
             self.assertAlmostEqual(x_min, 0.0)
             self.assertAlmostEqual(x_max, duration, delta=0.1)
 
-
     def test_plot_peak_activity(self):
         possible_backends = list(sw.PeakActivityMapWidget.get_possible_backends())
         for backend in possible_backends:

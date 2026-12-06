@@ -72,10 +72,7 @@ class UnitPresenceWidget(BaseWidget):
             start_sample = int(t0 * fs)
             end_sample = int(t1 * fs)
 
-            mask = (
-                (spikes["sample_index"] >= start_sample)
-                & (spikes["sample_index"] <= end_sample)
-            )
+            mask = (spikes["sample_index"] >= start_sample) & (spikes["sample_index"] <= end_sample)
             spikes = spikes[mask]
             offset = start_sample
             duration_samples = end_sample - start_sample
@@ -99,9 +96,7 @@ class UnitPresenceWidget(BaseWidget):
         spike_map = np.zeros((num_units, num_time_bins))
 
         ind0 = spikes["unit_index"]
-        ind1 = (
-            (spikes["sample_index"] - offset) // bin_size_samples
-        )
+        ind1 = (spikes["sample_index"] - offset) // bin_size_samples
 
         spike_map[ind0, ind1] += 1
 
@@ -110,15 +105,11 @@ class UnitPresenceWidget(BaseWidget):
 
             n = int(dp.smooth_sigma * 5)
             bins = np.arange(-n, n + 1)
-            smooth_kernel = np.exp(
-                -(bins**2) / (2 * dp.smooth_sigma**2)
-            )
+            smooth_kernel = np.exp(-(bins**2) / (2 * dp.smooth_sigma**2))
             smooth_kernel /= np.sum(smooth_kernel)
             smooth_kernel = smooth_kernel[np.newaxis, :]
 
-            spike_map = oaconvolve(
-                spike_map, smooth_kernel, mode="same", axes=1
-            )
+            spike_map = oaconvolve(spike_map, smooth_kernel, mode="same", axes=1)
 
         if dp.time_range is not None:
             extent = (t0, t1, len(unit_ids), 0)
