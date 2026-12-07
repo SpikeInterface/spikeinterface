@@ -189,4 +189,4 @@ class RTSortSorter(BaseSorter):
 
     @classmethod
     def _get_result_from_folder(cls, sorter_output_folder):
-        return NumpySorting.load_from_folder(sorter_output_folder / "rt_sorting")
+        return NumpySorting.load(sorter_output_folder / "rt_sorting")
