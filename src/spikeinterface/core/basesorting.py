@@ -939,7 +939,7 @@ class BaseSorting(BaseExtractor):
             shift = t_start - self._recording.get_start_time(segment_index=segment_index)
             sample_index = self._recording.time_to_sample_index(time - shift, segment_index=segment_index)
         else:
-            sample_index = round((time - t_start) * self.get_sampling_frequency())
+            sample_index = np.round((time - t_start) * self.get_sampling_frequency()).astype(np.int64)
 
         return sample_index
 
