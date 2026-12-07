@@ -1192,6 +1192,7 @@ class BaseMetricExtension(AnalyzerExtension):
             List of metric names to compute. If None, all metrics in `metric_names` are computed.
         periods : np.ndarray | None
             Numpy array of unit_period_dtype defining periods to compute metrics over.
+            Overlapping or abutting periods are merged.
         other_params : dict
             Additional parameters for metric computation.
 

@@ -1,5 +1,6 @@
 import numpy as np
 from spikeinterface.core.base import unit_period_dtype
+from spikeinterface.core.sorting_tools import cast_periods_to_unit_period_dtype
 
 
 def compute_bin_edges_per_unit(sorting, segment_samples, bin_duration_s=1.0, periods=None, concatenated=True):
@@ -32,6 +33,7 @@ def compute_bin_edges_per_unit(sorting, segment_samples, bin_duration_s=1.0, per
     bin_duration_samples = int(bin_duration_s * sorting.sampling_frequency)
 
     if periods is not None:
+        periods = cast_periods_to_unit_period_dtype(periods)
         for unit_id in sorting.unit_ids:
             unit_index = sorting.id_to_index(unit_id)
             periods_unit = periods[periods["unit_index"] == unit_index]
@@ -83,7 +85,7 @@ def compute_total_samples_per_unit(sorting_analyzer, periods=None):
     sorting_analyzer : SortingAnalyzer
         The sorting analyzer object.
     periods : array of unit_period_dtype, default: None
-        Periods to consider for each unit. Where a unit's periods overlap, the overlapping samples count once.
+        Periods to consider for each unit.
 
     Returns
     -------
@@ -91,19 +93,12 @@ def compute_total_samples_per_unit(sorting_analyzer, periods=None):
         Total number of samples for each unit.
     """
     if periods is not None:
+        periods = cast_periods_to_unit_period_dtype(periods)
         total_samples_array = np.zeros(len(sorting_analyzer.unit_ids), dtype="int64")
         sorting = sorting_analyzer.sorting
-        # count the union of each unit's periods
-        order = np.lexsort((periods["start_sample_index"], periods["segment_index"], periods["unit_index"]))
-        covered_until = {}  # (unit_index, segment_index) -> end of that unit's periods so far
-        for period in periods[order]:
+        for period in periods:
             unit_index = period["unit_index"]
-            key = (unit_index, period["segment_index"])
-            start = max(period["start_sample_index"], covered_until.get(key, period["start_sample_index"]))
-            end = period["end_sample_index"]
-            if end > start:
-                total_samples_array[unit_index] += end - start
-                covered_until[key] = end
+            total_samples_array[unit_index] += period["end_sample_index"] - period["start_sample_index"]
         total_samples = dict(zip(sorting.unit_ids, total_samples_array))
     else:
         total = sorting_analyzer.get_total_samples()
