@@ -153,6 +153,24 @@ class ComputeTemplateMetrics(BaseMetricExtension):
             self.params["metric_names"].remove("peak_trough_ratio")
             if "waveform_ratios" not in self.params["metric_names"]:
                 self.params["metric_names"].append("waveform_ratios")
+        # drop metrics whose current columns are missing from the saved table, since computing more metrics copies
+        # the saved metrics by their **current** column names. Tables saved before 0.104.0 lack the columns of
+        # peak_to_trough_duration (they have peak_to_valley instead), half_width (a single half_width column instead
+        # of trough_half_width and peak_half_width) and waveform_ratios (peak_trough_ratio instead).
+        metrics = self.data.get("metrics")
+        if metrics is not None:
+            outdated = [
+                metric_name
+                for metric_name in self.params["metric_names"]
+                if not set(self.get_metric_by_name(metric_name).metric_columns).issubset(metrics.columns)
+            ]
+            if len(outdated) > 0:
+                self.params["metric_names"] = [m for m in self.params["metric_names"] if m not in outdated]
+                self.data["metrics"] = metrics[self.get_metric_columns(self.params["metric_names"])]
+                warnings.warn(
+                    f"Template metrics {outdated} were saved by an older version with different columns and are "
+                    f"dropped. Recompute them with `compute('template_metrics', metric_names={outdated})`."
+                )
 
         # removal of peak_sign from metrics - was only ever a "global" param
         if "peak_sign" in self.params:
