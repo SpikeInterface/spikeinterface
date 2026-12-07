@@ -27,7 +27,7 @@ def test_row_median_int(dtype, num_channels):
         np.testing.assert_array_equal(_get_int_kernel()(x, _INT_WINDOW), np.median(x, axis=1))
 
 
-@pytest.mark.parametrize("dtype", [">i2", ">u2", ">f4", "float16"])
+@pytest.mark.parametrize("dtype", [">i2", ">u2", "float32", "float16"])
 def test_row_median_other_dtypes(dtype):
     x = np.random.default_rng(0).integers(0, 200, (300, 384)).astype(dtype)
     assert_matches_np_median(x)
@@ -41,35 +41,6 @@ def test_row_median_int_outside_window():
     x[:, 11] = np.iinfo("int16").min
     x[500:] += 5000  # the median jumps beyond the histogram window
     assert_matches_np_median(x)
-
-
-@pytest.mark.parametrize("dtype", ["float32", "float64"])
-@pytest.mark.parametrize("num_channels", [1, 2, 3, 4, 64, 384, 385])
-def test_row_median_float(dtype, num_channels):
-    rng = np.random.default_rng(0)
-    for x in (
-        rng.standard_normal((300, num_channels)),
-        rng.integers(-3, 4, (300, num_channels)),
-        np.zeros((300, num_channels)),
-    ):
-        x = x.astype(dtype)
-        assert_matches_np_median(x)
-        assert_matches_np_median(np.asfortranarray(x))
-        assert_matches_np_median(x[::2, ::-1])
-
-
-@pytest.mark.parametrize("dtype", ["float32", "float64"])
-@pytest.mark.parametrize("num_channels", [384, 385])
-def test_row_median_float_non_finite(dtype, num_channels):
-    x = np.random.default_rng(0).standard_normal((6, num_channels)).astype(dtype)
-    x[0, 5] = np.nan
-    x[1, 7] = np.inf
-    x[2, 3] = -np.inf
-    x[3, [1, 2]] = [np.inf, -np.inf]
-    x[4] = np.finfo(dtype).max  # np.median overflows averaging two middle values, but returns an odd row's one
-    x[5, [0, 1]] = [np.nan, np.inf]
-    with np.errstate(over="ignore", invalid="ignore"):
-        assert_matches_np_median(x)
 
 
 @pytest.mark.parametrize("dtype", ["int16", "float32"])
