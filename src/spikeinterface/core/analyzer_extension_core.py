@@ -72,7 +72,14 @@ class ComputeRandomSpikes(AnalyzerExtension):
     def _set_params(
         self, method="uniform", max_spikes_per_unit=500, margin_size=None, seed=None, percentage=None, maximum_rate=None
     ):
-        params = dict(method=method, max_spikes_per_unit=max_spikes_per_unit, margin_size=margin_size, seed=seed)
+        params = dict(
+            method=method,
+            max_spikes_per_unit=max_spikes_per_unit,
+            margin_size=margin_size,
+            seed=seed,
+            percentage=percentage,
+            maximum_rate=maximum_rate,
+        )
         return params
 
     def _select_units_extension_data(self, unit_ids):
@@ -1088,6 +1095,52 @@ class BaseMetricExtension(AnalyzerExtension):
                 if all(col in computed_metric_columns for col in m.metric_columns.keys()):
                     computed_metric_names.append(m.metric_name)
             return computed_metric_names
+
+    def _remove_dependent_data(self, deleted_parents) -> bool:
+        """
+        Drop only the metrics depending on ``deleted_parents``.
+
+        Parameters
+        ----------
+        deleted_parents : set[str]
+            Names of the recomputed/deleted extensions.
+
+        Returns
+        -------
+        kept : bool
+            True if some metrics were kept, False if the extension must be deleted.
+        """
+        if deleted_parents.intersection(self.get_required_dependencies(**self.params)):
+            return False
+
+        dropped = [
+            metric_name
+            for metric_name in self.params["metric_names"]
+            if any(
+                name in deleted_parents
+                for dep in self.get_metric_by_name(metric_name).depend_on
+                for name in dep.split("|")
+            )
+        ]
+        kept = [m for m in self.params["metric_names"] if m not in dropped]
+        if len(kept) == 0:
+            return False
+        if len(dropped) == 0:
+            return True
+
+        self.params["metric_names"] = kept
+        self.params["metrics_to_compute"] = [m for m in self.params["metrics_to_compute"] if m not in dropped]
+        columns = [col for m in dropped for col in self.get_metric_by_name(m).metric_columns]
+        self.data["metrics"] = self.data["metrics"].drop(columns=columns, errors="ignore")
+        for m in dropped:
+            self.data.get("runtime_s", {}).pop(m, None)
+        if self.format != "memory" and not self.sorting_analyzer.is_read_only():
+            self.save()
+        warnings.warn(
+            f"Removed metrics {dropped} from {self.extension_name} because they depend on recomputed "
+            f"extensions. Recompute them with `compute('{self.extension_name}', metric_names={dropped})`."
+        )
+        return True
 
     @classmethod
     def get_metric_by_name(cls, metric_name):

@@ -1,3 +1,5 @@
+import numpy as np
+
 from spikeinterface.core import order_channels_by_depth, ChannelSliceRecording
 from spikeinterface.core.core_tools import define_function_handling_dict_from_class
 
@@ -25,7 +27,8 @@ class DepthOrderRecording(ChannelSliceRecording):
 
     def __init__(self, recording, channel_ids=None, dimensions=("x", "y"), flip=False):
         order_f, order_r = order_channels_by_depth(recording, channel_ids=channel_ids, dimensions=dimensions, flip=flip)
-        reordered_channel_ids = recording.channel_ids[order_f]
+        channel_ids_to_order = recording.channel_ids if channel_ids is None else np.asarray(channel_ids)
+        reordered_channel_ids = channel_ids_to_order[order_f]
         ChannelSliceRecording.__init__(
             self,
             recording,
