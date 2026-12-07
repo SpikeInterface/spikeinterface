@@ -317,10 +317,15 @@ class InterpolateMotionRecording(BasePreprocessor):
         bin center in this array. If not supplied, this is set to the motion estimate's time bin
         centers. If it's supplied, the motion estimate is interpolated to these bin centers.
         If you have a multi-segment recording, pass a list of these, one per segment.
+    interpolation_time_bin_edges_s : np.array or list of np.array, optional
+        Edges of the time bins used for the interpolation: each frame is assigned to the bin that
+        contains it, and interpolated according to the displacement estimate at that bin's center.
+        If interpolation_time_bin_centers_s is not supplied, the centers are the midpoints of these
+        edges. If you have a multi-segment recording, pass a list of these, one per segment.
     interpolation_time_bin_size_s : float, optional
-        Similar to the previous argument: interpolation_time_bin_centers_s will be constructed
+        Similar to the previous arguments: interpolation_time_bin_centers_s will be constructed
         by bins spaced by interpolation_time_bin_size_s. This is ignored if interpolation_time_bin_centers_s
-        is supplied.
+        or interpolation_time_bin_edges_s is supplied.
     dtype : str or np.dtype, optional
         Interpolation needs to convert to a floating dtype. If dtype is supplied, that will be used.
         If the input recording is already floating and dtype=None, then its dtype is used by default.
