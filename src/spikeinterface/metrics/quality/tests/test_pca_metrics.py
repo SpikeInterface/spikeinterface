@@ -2,7 +2,10 @@ import pytest
 import warnings
 import numpy as np
 
+from spikeinterface.core import NumpySorting, create_sorting_analyzer, generate_recording
 from spikeinterface.metrics import compute_quality_metrics, get_quality_pca_metric_list
+from spikeinterface.metrics.quality.pca_metrics import mahalanobis_metrics
+from spikeinterface.metrics.spiketrain.metrics import compute_num_spikes
 
 
 def test_compute_pc_metrics_multi_processing(small_sorting_analyzer, tmp_path):
@@ -116,6 +119,61 @@ def test_compute_pc_metrics_lazy_loading(small_sorting_analyzer, tmp_path):
     )
     reloaded = load_sorting_analyzer(tmp_path / "analyzer_lazy", format="auto", lazy=True)
     assert not reloaded.has_extension("quality_metrics")
+
+
+def test_compute_pc_metrics_with_subsampling():
+    rng = np.random.default_rng(1205)
+    recording = generate_recording(durations=[20.0], sampling_frequency=10000.0, num_channels=4, seed=1205)
+    # Unit 1 has more spikes (1200) than units 0 + 2 combined (150 + 600 = 750)
+    unit_counts = {0: 150, 1: 1200, 2: 600}
+    times = np.concatenate(
+        [
+            rng.choice(np.arange(100, 199000, 20), size=unit_counts[0], replace=False),
+            rng.choice(np.arange(105, 199000, 20), size=unit_counts[1], replace=False),
+            rng.choice(np.arange(110, 199000, 20), size=unit_counts[2], replace=False),
+        ]
+    )
+    labels = np.concatenate(
+        [
+            np.zeros(unit_counts[0], dtype=int),
+            np.ones(unit_counts[1], dtype=int),
+            np.full(unit_counts[2], 2, dtype=int),
+        ]
+    )
+    order = np.argsort(times)
+    sorting = NumpySorting.from_samples_and_labels(times[order], labels[order], sampling_frequency=10000.0)
+
+    sa_all = create_sorting_analyzer(sorting, recording, format="memory", sparse=False)
+    sa_all.compute("random_spikes", method="all")
+    sa_all.compute(["waveforms", "templates"])
+    sa_all.compute("principal_components", n_components=3, mode="by_channel_local")
+    metrics_all = compute_quality_metrics(sa_all, metric_names=["mahalanobis"])
+
+    sa_sub = create_sorting_analyzer(sorting, recording, format="memory", sparse=False)
+    sa_sub.compute("random_spikes", method="uniform", max_spikes_per_unit=100, seed=1205)
+    sa_sub.compute(["waveforms", "templates"])
+    sa_sub.compute("principal_components", n_components=3, mode="by_channel_local")
+    metrics_sub = compute_quality_metrics(sa_sub, metric_names=["mahalanobis"])
+
+    # Unit 1 outnumbers units 0 + 2 in the sorting, so isolation_distance must remain NaN even when capped equally
+    assert np.isnan(metrics_all.loc[1, "isolation_distance"])
+    assert np.isnan(metrics_sub.loc[1, "isolation_distance"])
+    assert np.isfinite(metrics_sub.loc[0, "isolation_distance"])
+    assert np.isfinite(metrics_sub.loc[2, "isolation_distance"])
+
+    # Verify ComputeQualityMetrics matches weighted + scaled mahalanobis_metrics using total spike counts
+    pca_ext = sa_sub.get_extension("principal_components")
+    proj, unit_inds = pca_ext.get_some_projections()
+    pcs_flat = proj.reshape(proj.shape[0], -1)
+    pc_labels = sa_sub.sorting.unit_ids[unit_inds]
+    n_spikes_all_units = compute_num_spikes(sa_sub)
+
+    for unit_id in sa_sub.unit_ids:
+        iso_expected, lr_expected = mahalanobis_metrics(
+            pcs_flat, pc_labels, unit_id, n_spikes_all_units=n_spikes_all_units
+        )
+        assert np.isclose(metrics_sub.loc[unit_id, "isolation_distance"], iso_expected, equal_nan=True)
+        assert np.isclose(metrics_sub.loc[unit_id, "l_ratio"], lr_expected, equal_nan=True)
 
 
 if __name__ == "__main__":

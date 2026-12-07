@@ -21,6 +21,7 @@ def _mahalanobis_metrics_function(sorting_analyzer, unit_ids, tmp_data, **metric
 
     # Use pre-computed PCA data
     pca_data_per_unit = tmp_data["pca_data_per_unit"]
+    n_spikes_all_units = tmp_data.get("n_spikes_all_units")
 
     isolation_distance_dict = {}
     l_ratio_dict = {}
@@ -30,7 +31,9 @@ def _mahalanobis_metrics_function(sorting_analyzer, unit_ids, tmp_data, **metric
         labels = pca_data_per_unit[unit_id]["labels"]
 
         try:
-            isolation_distance, l_ratio = mahalanobis_metrics(pcs_flat, labels, unit_id)
+            isolation_distance, l_ratio = mahalanobis_metrics(
+                pcs_flat, labels, unit_id, n_spikes_all_units=n_spikes_all_units
+            )
         except Exception:
             isolation_distance = np.nan
             l_ratio = np.nan
@@ -350,9 +353,15 @@ pca_metrics_list = [
 
 #################################################################
 # Code from spikemetrics
-def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
+def mahalanobis_metrics(all_pcs, all_labels, this_unit_id, n_spikes_all_units=None):
     """
     Calculate isolation distance and L-ratio (metrics computed from Mahalanobis distance).
+
+    When ``all_pcs`` comes from a subsampled subset of spikes (e.g. ``random_spikes``),
+    passing ``n_spikes_all_units`` weights each drawn neighbor spike by
+    ``n_total / n_drawn``, undoes finite-sample inverse-Wishart inflation of squared
+    Mahalanobis distances when ``n_drawn < n_total`` (and ``n_drawn > n_features + 2``),
+    and normalizes L-ratio and the isolation distance threshold by the full spike counts.
 
     Parameters
     ----------
@@ -360,8 +369,11 @@ def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
         The PCs for all spikes, organized as [num_spikes, PCs].
     all_labels : 1d array
         The cluster labels for all spikes. Must have length of number of spikes.
-    this_unit_id : int
+    this_unit_id : int | str
         The ID for the unit to calculate these metrics for.
+    n_spikes_all_units : dict | None, default: None
+        Optional mapping ``{unit_id: total_n_spikes}`` giving each unit's total spike
+        count before subsampling. When None, counts in ``all_labels`` are used unweighted.
 
     Returns
     -------
@@ -378,8 +390,48 @@ def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
     import scipy.stats
     import scipy.spatial.distance
 
-    pcs_for_this_unit = all_pcs[all_labels == this_unit_id]
-    pcs_for_other_units = all_pcs[all_labels != this_unit_id]
+    self_mask = all_labels == this_unit_id
+    pcs_for_this_unit = all_pcs[self_mask]
+    pcs_for_other_units = all_pcs[~self_mask]
+    labels_other = all_labels[~self_mask]
+
+    num_drawn_self = pcs_for_this_unit.shape[0]
+    num_drawn_other = pcs_for_other_units.shape[0]
+
+    if num_drawn_self < 2 or num_drawn_other == 0:
+        return np.nan, np.nan
+
+    if n_spikes_all_units is None:
+        num_spikes_self = num_drawn_self
+        num_spikes_other = num_drawn_other
+        weights_other = np.ones(num_drawn_other, dtype=float)
+    else:
+        if this_unit_id not in n_spikes_all_units:
+            raise ValueError(f"Unit {this_unit_id!r} missing from n_spikes_all_units.")
+        num_spikes_self = int(n_spikes_all_units[this_unit_id])
+        if num_spikes_self < num_drawn_self:
+            raise ValueError(
+                f"Total spikes ({num_spikes_self}) cannot be less than drawn spikes ({num_drawn_self}) "
+                f"for unit {this_unit_id!r}."
+            )
+
+        weights_other = np.empty(num_drawn_other, dtype=float)
+        num_spikes_other = 0
+        other_ids, other_counts = np.unique(labels_other, return_counts=True)
+        for other_id, drawn_count in zip(other_ids, other_counts):
+            if other_id not in n_spikes_all_units:
+                raise ValueError(f"Unit {other_id!r} missing from n_spikes_all_units.")
+            total_count = int(n_spikes_all_units[other_id])
+            if total_count < drawn_count:
+                raise ValueError(
+                    f"Total spikes ({total_count}) cannot be less than drawn spikes ({drawn_count}) "
+                    f"for unit {other_id!r}."
+                )
+            weights_other[labels_other == other_id] = total_count / drawn_count
+            num_spikes_other += total_count
+
+    if min(num_spikes_self, num_spikes_other) < 2:
+        return np.nan, np.nan
 
     mean_value = np.mean(pcs_for_this_unit, 0, keepdims=True)
 
@@ -389,22 +441,28 @@ def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
         # case of singular matrix
         return np.nan, np.nan
 
-    mahalanobis_other = np.sort(scipy.spatial.distance.cdist(mean_value, pcs_for_other_units, "mahalanobis", VI=VI)[0])
+    d2_other = scipy.spatial.distance.cdist(mean_value, pcs_for_other_units, "mahalanobis", VI=VI)[0] ** 2
+    dof = pcs_for_this_unit.shape[1]  # number of features
 
-    # number of spikes
-    num_spikes_self = pcs_for_this_unit.shape[0]
-    num_spikes_other = pcs_for_other_units.shape[0]
-    n = min(num_spikes_self, num_spikes_other)
+    # Correct finite-sample inverse-Wishart inflation of D^2 when covariance was estimated on a subsample
+    if num_drawn_self < num_spikes_self and num_drawn_self > dof + 2:
+        d2_other = (
+            d2_other
+            * ((num_drawn_self - dof - 2) / (num_drawn_self - 1))
+            * ((num_spikes_self - 1) / (num_spikes_self - dof - 2))
+        )
 
-    if n >= 2:
-        dof = pcs_for_this_unit.shape[1]  # number of features
-        l_ratio = np.sum(1 - scipy.stats.chi2.cdf(pow(mahalanobis_other, 2), dof)) / num_spikes_self
-        # undefined when the unit has more spikes than the other units together
-        isolation_distance = pow(mahalanobis_other[n - 1], 2) if num_spikes_self <= num_spikes_other else np.nan
-        # if math.isnan(l_ratio):
-        #     print("NaN detected", mahalanobis_other, VI)
+    order = np.argsort(d2_other)
+    d2_other_sorted = d2_other[order]
+    weights_sorted = weights_other[order]
+
+    l_ratio = float(np.sum(weights_sorted * (1 - scipy.stats.chi2.cdf(d2_other_sorted, dof))) / num_spikes_self)
+    # undefined when the unit has more spikes than the other units together
+    if num_spikes_self <= num_spikes_other:
+        cum_weights = np.cumsum(weights_sorted)
+        idx = min(int(np.searchsorted(cum_weights, num_spikes_self, side="left")), d2_other_sorted.size - 1)
+        isolation_distance = float(d2_other_sorted[idx])
     else:
-        l_ratio = np.nan
         isolation_distance = np.nan
 
     return isolation_distance, l_ratio

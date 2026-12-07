@@ -254,6 +254,72 @@ def test_mahalanobis_metrics():
     assert np.isfinite(mahalanobis_metrics(all_pcs3, all_labels3, 1)[0])
 
 
+def test_mahalanobis_metrics_with_subsampling():
+    # When n_spikes_all_units equals the drawn counts, results must match unweighted metrics
+    all_pcs1, all_labels1 = create_ground_truth_pc_distributions([1, -1], [1000, 1000])
+    iso_plain, lr_plain = mahalanobis_metrics(all_pcs1, all_labels1, 0)
+    iso_counts, lr_counts = mahalanobis_metrics(all_pcs1, all_labels1, 0, n_spikes_all_units={0: 1000, 1: 1000})
+    assert np.isclose(iso_counts, iso_plain, rtol=1e-12, atol=1e-12)
+    assert np.isclose(lr_counts, lr_plain, rtol=1e-12, atol=1e-12)
+
+    # Strongly imbalanced clusters subsampled to equal size (e.g. 500 each out of 2000 vs 50000)
+    rng = np.random.default_rng(1205)
+    n_features = 20
+    full_counts = {0: 2000, 1: 50000}
+    pcs_0 = rng.normal(loc=0.0, scale=1.0, size=(full_counts[0], n_features))
+    center_1 = np.zeros(n_features)
+    center_1[0] = 2.5
+    pcs_1 = rng.normal(loc=center_1, scale=1.0, size=(full_counts[1], n_features))
+    full_pcs = np.vstack([pcs_0, pcs_1])
+    full_labels = np.concatenate([np.zeros(full_counts[0], dtype=int), np.ones(full_counts[1], dtype=int)])
+
+    gt_iso, gt_lr = mahalanobis_metrics(full_pcs, full_labels, 0)
+
+    sub_0 = rng.choice(full_counts[0], size=500, replace=False)
+    sub_1 = rng.choice(full_counts[1], size=500, replace=False) + full_counts[0]
+    sub_idx = np.concatenate([sub_0, sub_1])
+    sub_pcs = full_pcs[sub_idx]
+    sub_labels = full_labels[sub_idx]
+
+    uncorrected_iso, uncorrected_lr = mahalanobis_metrics(sub_pcs, sub_labels, 0)
+    corrected_iso, corrected_lr = mahalanobis_metrics(sub_pcs, sub_labels, 0, n_spikes_all_units=full_counts)
+
+    # Uncorrected estimates diverge sharply; weighted + Wishart-scaled estimates track full-spike values closely
+    assert uncorrected_lr < gt_lr * 0.2
+    assert uncorrected_iso > gt_iso * 1.25
+    assert np.isclose(corrected_iso, gt_iso, rtol=0.15)
+    assert np.isclose(corrected_lr, gt_lr, rtol=0.35)
+
+    # Isolation distance must use total counts (NaN when unit 0 outnumbers neighbors despite equal subsamples)
+    imbalanced_counts = {0: 1000, 1: 600}
+    iso_0_uncorrected, _ = mahalanobis_metrics(sub_pcs, sub_labels, 0)
+    iso_0_corrected, lr_0_corrected = mahalanobis_metrics(sub_pcs, sub_labels, 0, n_spikes_all_units=imbalanced_counts)
+    iso_1_corrected, _ = mahalanobis_metrics(sub_pcs, sub_labels, 1, n_spikes_all_units=imbalanced_counts)
+    assert np.isfinite(iso_0_uncorrected)
+    assert np.isnan(iso_0_corrected) and np.isfinite(lr_0_corrected)
+    assert np.isfinite(iso_1_corrected)
+
+    # Guard against non-positive Wishart scaling when num_drawn <= n_features + 2
+    n_feat_small = 10
+    for drawn_self in (n_feat_small + 1, n_feat_small + 2):
+        small_pcs = np.vstack(
+            [
+                rng.normal(0.0, 1.0, size=(drawn_self, n_feat_small)),
+                rng.normal(2.0, 1.0, size=(40, n_feat_small)),
+            ]
+        )
+        small_labels = np.concatenate([np.zeros(drawn_self, dtype=int), np.ones(40, dtype=int)])
+        iso_edge, lr_edge = mahalanobis_metrics(small_pcs, small_labels, 0, n_spikes_all_units={0: 100, 1: 100})
+        assert np.isfinite(iso_edge) and iso_edge > 0
+        assert np.isfinite(lr_edge) and lr_edge >= 0
+
+    # Invalid n_spikes_all_units raises ValueError
+    with pytest.raises(ValueError, match="missing from n_spikes_all_units"):
+        mahalanobis_metrics(sub_pcs, sub_labels, 0, n_spikes_all_units={0: 1000})
+    with pytest.raises(ValueError, match="cannot be less than drawn spikes"):
+        mahalanobis_metrics(sub_pcs, sub_labels, 0, n_spikes_all_units={0: 100, 1: 500})
+
+
 def test_d_prime_metrics():
     all_pcs1, all_labels1 = create_ground_truth_pc_distributions([1, -1], [1000, 1000])
     all_pcs2, all_labels2 = create_ground_truth_pc_distributions(

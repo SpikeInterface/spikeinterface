@@ -50,6 +50,18 @@ This yields L-ratio, which can be expressed as:
 .. math::
     L_{\mathrm{ratio}}(C) = \frac{L(C)}{N_s}
 
+Subsampling correction
+~~~~~~~~~~~~~~~~~~~~~~
+
+When principal components are computed on a subsampled set of spikes (from the ``random_spikes``
+extension, where unit :math:`u` has :math:`m_u` drawn spikes out of :math:`N_u` total spikes),
+each drawn spike of neighbor unit :math:`u` receives weight :math:`w_u = N_u / m_u`,
+:math:`L_{\mathrm{ratio}}` normalizes by :math:`N_s`, and isolation distance is taken where the
+cumulative weight of neighbor spikes ordered by :math:`D_{i,C}^2` reaches :math:`N_s` (or NaN
+when :math:`N_s > \sum_{u \neq C} N_u`). When :math:`m_s < N_s` and :math:`m_s > p + 2` (for
+:math:`p` PC features), squared distances are also multiplied by
+:math:`\frac{m_s - p - 2}{m_s - 1} \cdot \frac{N_s - 1}{N_s - p - 2}` to remove finite-sample
+inverse-Wishart inflation of the inverted covariance matrix.
 
 
 Expectation and use

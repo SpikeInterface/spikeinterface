@@ -209,10 +209,10 @@ class ComputeQualityMetrics(BaseMetricExtension):
 
         main_channels = sorting_analyzer.get_main_channels(outputs="id", with_dict=True)
 
-        # Pre-compute spike counts and firing rates if advanced NN metrics are requested
-        advanced_nn_metrics = ["nn_advanced"]  # Our grouped advanced NN metric
-        if any(m in advanced_nn_metrics for m in requested_pca_metrics):
+        # Pre-compute spike counts (for mahalanobis and nn_advanced) and firing rates (for nn_advanced)
+        if any(m in ("mahalanobis", "nn_advanced") for m in requested_pca_metrics):
             tmp_data["n_spikes_all_units"] = compute_num_spikes(sorting_analyzer, unit_ids=context_unit_ids)
+        if "nn_advanced" in requested_pca_metrics:
             tmp_data["fr_all_units"] = compute_firing_rates(sorting_analyzer, unit_ids=context_unit_ids)
 
         # Pre-compute per-unit PCA data and neighbor information
