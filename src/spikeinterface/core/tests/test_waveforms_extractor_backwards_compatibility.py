@@ -169,7 +169,7 @@ def _add_legacy_quality_metrics(folder, unit_ids):
             "amplitude_median": {"peak_sign": "neg"},
         },
         "peak_sign": "neg",
-        "seed": None,
+        "seed": 7,
         "skip_pc_metrics": False,
     }
     with open(ext_folder / "params.json", "w") as f:
@@ -246,6 +246,9 @@ def test_load_legacy_we_with_deprecated_metrics(create_cache_folder, tmp_path):
     assert "nn_noise_overlap" not in qm_names
     # nn_advanced takes the parameters of the legacy nn metric that was computed
     assert qm.params["metric_params"]["nn_advanced"]["n_components"] == 5
+    # the extension seed only reached the nn metrics up to 0.103, so it goes to nn_advanced
+    assert qm.params["metric_params"]["nn_advanced"]["seed"] == 7
+    assert "seed" not in qm.params
     assert "nn_isolation" not in qm.params["metric_params"]
     assert "nn_noise_overlap" not in qm.params["metric_params"]
 
@@ -270,7 +273,7 @@ def test_load_legacy_we_with_deprecated_metrics(create_cache_folder, tmp_path):
         ("nn_isolation", "nn_advanced"),
         ("nn_noise_overlap", "nn_advanced"),
     ]:
-        single_legacy_params = dict(legacy_params, metric_names=[legacy_name], qm_params={legacy_name: {}})
+        single_legacy_params = dict(legacy_params, seed=None, metric_names=[legacy_name], qm_params={legacy_name: {}})
         with open(params_path, "w") as f:
             json.dump(single_legacy_params, f)
         reloaded = load_waveforms_backwards(we_folder, sorting=sorting, output="SortingAnalyzer")

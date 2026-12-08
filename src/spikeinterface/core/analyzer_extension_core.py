@@ -21,7 +21,7 @@ from .recording_tools import get_noise_levels
 from .template import Templates
 from .sorting_tools import random_spikes_selection, select_sorting_periods_mask, spike_vector_to_indices
 from .job_tools import fix_job_kwargs, split_job_kwargs
-from .core_tools import ms_to_samples, slice_rows, materialize_array
+from .core_tools import ms_to_samples, slice_rows, materialize_array, _ensure_seed
 
 
 class ComputeRandomSpikes(AnalyzerExtension):
@@ -1271,6 +1271,10 @@ class BaseMetricExtension(AnalyzerExtension):
 
         if metrics_to_compute is None:
             metrics_to_compute = metric_names
+        # metrics that draw random numbers save the seed they use, so that they can be repeated
+        for metric_name in metrics_to_compute:
+            if "seed" in metric_params[metric_name] and metric_params[metric_name]["seed"] is None:
+                metric_params[metric_name]["seed"] = _ensure_seed(None)
         extension = self.sorting_analyzer.get_extension(self.extension_name)
         if delete_existing_metrics is False and extension is not None:
             existing_metric_names = extension.params["metric_names"]
