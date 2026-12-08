@@ -1,7 +1,6 @@
 from copy import deepcopy
 from typing import Literal
 import inspect
-import warnings
 from pathlib import Path
 import os
 import tqdm
@@ -517,7 +516,7 @@ def get_noise_levels(
     method: Literal["mad", "std", "rms"] = "mad",
     force_recompute: bool = False,
     random_slices_kwargs: dict = {},
-    **kwargs,
+    **job_kwargs,
 ) -> np.ndarray:
     """
     Estimate noise for each channel using MAD methods.
@@ -560,22 +559,12 @@ def get_noise_levels(
     else:
         key = f"noise_level_{method}_raw"
 
-    # This is to keep backward compatibility
-    # lets keep for a while and remove this maybe in 0.103.0
-    # chunk_size used to be in the signature and now is ambiguous
-    random_slices_kwargs_, job_kwargs = split_job_kwargs(kwargs)
-    if len(random_slices_kwargs_) > 0 or "chunk_size" in job_kwargs:
-        msg = (
-            "get_noise_levels(recording, num_chunks_per_segment=20) is deprecated\n"
-            "Now, you need to use get_noise_levels(recording, random_slices_kwargs=dict(num_chunks_per_segment=20, chunk_size=1000))\n"
-            "Please read get_random_sample_slices() documentation for more options."
+    other_kwargs, job_kwargs = split_job_kwargs(job_kwargs)
+    if len(other_kwargs) > 0:
+        raise TypeError(
+            f"get_noise_levels() got unexpected keyword arguments {list(other_kwargs)}. Options for the random "
+            "slices go in `random_slices_kwargs`, e.g. `random_slices_kwargs=dict(num_chunks_per_segment=20, seed=0)`."
         )
-        # if the user use both the old and the new behavior then an error is raised
-        assert len(random_slices_kwargs) == 0, msg
-        warnings.warn(msg)
-        random_slices_kwargs = random_slices_kwargs_
-        if "chunk_size" in job_kwargs:
-            random_slices_kwargs["chunk_size"] = job_kwargs["chunk_size"]
 
     params = _fill_random_slices_kwargs(recording, random_slices_kwargs)
     # noise levels without stored params (set by hand, or loaded from a folder) count as an unseeded default draw

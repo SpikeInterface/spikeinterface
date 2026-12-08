@@ -32,7 +32,7 @@ class WaveformThresholder(WaveformTransformer):
     noise_levels: array of None, default: None
         The noise levels to determine the thresholds
     random_chunk_kwargs: dict, default: dict()
-        Parameters for computing noise levels, if not provided (sub optimal)
+        The `random_slices_kwargs` of `get_noise_levels()`, used when `noise_levels` is not provided (sub optimal)
     operator: callable, default: operator.le (less or equal)
         Comparator to flag values that should be set to 0
     """
@@ -63,7 +63,9 @@ class WaveformThresholder(WaveformTransformer):
 
         self.noise_levels = noise_levels
         if self.noise_levels is None:
-            self.noise_levels = get_noise_levels(self.recording, **random_chunk_kwargs, return_in_uV=False)
+            self.noise_levels = get_noise_levels(
+                self.recording, random_slices_kwargs=random_chunk_kwargs, return_in_uV=False
+            )
 
         self._kwargs.update(
             dict(feature=feature, threshold=threshold, operator=operator, noise_levels=self.noise_levels)
