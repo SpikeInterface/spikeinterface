@@ -40,6 +40,7 @@ from .cbin_ibl import CompressedBinaryIblExtractor, read_cbin_ibl
 from .iblextractors import IblRecordingExtractor, IblSortingExtractor, read_ibl_recording, read_ibl_sorting
 from .mcsh5extractors import MCSH5RecordingExtractor, read_mcsh5
 from .whitematterrecordingextractor import WhiteMatterRecordingExtractor, read_whitematter
+from .cortiqrecordingextractor import CortiQRecordingExtractor, read_cortiq
 
 # sorting extractors in relation with a sorter
 from .cellexplorersortingextractor import CellExplorerSortingExtractor, read_cellexplorer
@@ -117,6 +118,7 @@ _recording_extractor_full_dict = {
         wrapper_string="read_sinaps_research_platform_h5", wrapper_class=read_sinaps_research_platform_h5
     ),
     WhiteMatterRecordingExtractor: dict(wrapper_string="read_whitematter", wrapper_class=read_whitematter),
+    CortiQRecordingExtractor: dict(wrapper_string="read_cortiq", wrapper_class=read_cortiq),
 }
 _recording_extractor_full_dict.update(neo_recording_extractors_dict)
 
