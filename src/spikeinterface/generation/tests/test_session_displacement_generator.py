@@ -520,4 +520,4 @@ class TestSessionDisplacementGenerator:
             static_recording.get_traces(start_frame=0, end_frame=10),
         )
 
-        assert np.array_equal(no_shift_recording.templates, static_recording.templates.templates_array)
+        assert np.array_equal(no_shift_recording.templates, static_recording.templates)
