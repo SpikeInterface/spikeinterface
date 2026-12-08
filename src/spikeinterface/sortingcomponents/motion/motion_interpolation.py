@@ -317,10 +317,15 @@ class InterpolateMotionRecording(BasePreprocessor):
         bin center in this array. If not supplied, this is set to the motion estimate's time bin
         centers. If it's supplied, the motion estimate is interpolated to these bin centers.
         If you have a multi-segment recording, pass a list of these, one per segment.
+    interpolation_time_bin_edges_s : np.array or list of np.array, optional
+        Edges of the time bins used for the interpolation: each frame is assigned to the bin that
+        contains it, and interpolated according to the displacement estimate at that bin's center.
+        If interpolation_time_bin_centers_s is not supplied, the centers are the midpoints of these
+        edges. If you have a multi-segment recording, pass a list of these, one per segment.
     interpolation_time_bin_size_s : float, optional
-        Similar to the previous argument: interpolation_time_bin_centers_s will be constructed
+        Similar to the previous arguments: interpolation_time_bin_centers_s will be constructed
         by bins spaced by interpolation_time_bin_size_s. This is ignored if interpolation_time_bin_centers_s
-        is supplied.
+        or interpolation_time_bin_edges_s is supplied.
     dtype : str or np.dtype, optional
         Interpolation needs to convert to a floating dtype. If dtype is supplied, that will be used.
         If the input recording is already floating and dtype=None, then its dtype is used by default.
@@ -425,6 +430,8 @@ class InterpolateMotionRecording(BasePreprocessor):
             if isinstance(interpolation_time_bin_centers_s, list):
                 # time bins reloaded from json are lists
                 interpolation_time_bin_centers_s = [np.asarray(bins) for bins in interpolation_time_bin_centers_s]
+            if isinstance(interpolation_time_bin_edges_s, list):
+                interpolation_time_bin_edges_s = [np.asarray(bins) for bins in interpolation_time_bin_edges_s]
             interpolation_time_bin_centers_s, interpolation_time_bin_edges_s = ensure_time_bins(
                 interpolation_time_bin_centers_s, interpolation_time_bin_edges_s
             )
@@ -468,6 +475,8 @@ class InterpolateMotionRecording(BasePreprocessor):
             p=p,
             num_closest=num_closest,
             interpolation_time_bin_centers_s=interpolation_time_bin_centers_s,
+            interpolation_time_bin_edges_s=interpolation_time_bin_edges_s,
+            interpolation_time_bin_size_s=interpolation_time_bin_size_s,
             dtype=dtype_.str,
         )
         self._kwargs.update(spatial_interpolation_kwargs)
