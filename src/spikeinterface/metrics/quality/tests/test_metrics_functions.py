@@ -732,7 +732,9 @@ def test_save_quality_metrics(small_sorting_analyzer, create_cache_folder):
     # e.g. isi_violation and synchrony
     quality_metric_columns = ComputeQualityMetrics.get_metric_columns()
     all_metrics = ComputeQualityMetrics.get_available_metric_names()
-    small_sorting_analyzer.compute("quality_metrics", metric_names=all_metrics)
+    small_sorting_analyzer.compute(
+        "quality_metrics", metric_names=all_metrics, metric_params={"isi_violation": {"isi_threshold_ms": 3.0}}
+    )
 
     cache_folder = create_cache_folder
     output_folder = cache_folder / "sorting_analyzer"
@@ -755,6 +757,10 @@ def test_save_quality_metrics(small_sorting_analyzer, create_cache_folder):
 
     for metric_name in quality_metric_columns:
         assert metric_name in metric_names
+
+    # computing snr must not reset the parameters isi_violation was computed with
+    metric_params = folder_analyzer.get_extension("quality_metrics").params["metric_params"]
+    assert metric_params["isi_violation"]["isi_threshold_ms"] == 3.0
 
     folder_analyzer.compute("quality_metrics", metric_names=["snr"], delete_existing_metrics=True)
 
