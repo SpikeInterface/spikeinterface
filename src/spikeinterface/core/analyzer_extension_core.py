@@ -1278,6 +1278,10 @@ class BaseMetricExtension(AnalyzerExtension):
                 metric_name for metric_name in existing_metric_names if metric_name not in metrics_to_compute
             ]
             metric_names = metrics_to_compute + existing_metric_names_propagated
+            # earlier metrics that are not recomputed keep the parameters they were computed with
+            for metric_name in existing_metric_names_propagated:
+                if metric_name in extension.params["metric_params"]:
+                    metric_params[metric_name] = deepcopy(extension.params["metric_params"][metric_name])
 
         params = dict(
             metric_names=metric_names,
