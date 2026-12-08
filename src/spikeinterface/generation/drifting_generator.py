@@ -464,9 +464,9 @@ def generate_drifting_recording(
         Noise generator used to generate background noise
     generate_noise_kwargs : dict
         Parameters given to generate_noise() if no noise is None
-    amplitude_std : float, default: 0.05
+    amplitude_std : float | None, default: None
         The standard deviation of the modulation to apply to the spikes when injecting them
-        into the recording.
+        into the recording. If None, every spike has its template's amplitude.
     amplitude_factor: np.ndarray, optional
         Optional fixed per-spike amplitude modulation
     extra_outputs : bool, default False

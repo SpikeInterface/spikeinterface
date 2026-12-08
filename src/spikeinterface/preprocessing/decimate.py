@@ -175,6 +175,8 @@ class DecimateRecordingSegment(BaseRecordingSegment):
             # Simple array slicing, no anti-aliasing filter.
             parent_start_frame = self._decimation_offset + start_frame * self._decimation_factor
             parent_end_frame = parent_start_frame + (end_frame - start_frame) * self._decimation_factor
+            # stop at the parent's end: its length after the offset need not be a multiple of decimation_factor
+            parent_end_frame = min(parent_end_frame, self._parent_segment.get_num_samples())
             return self._parent_segment.get_traces(
                 parent_start_frame,
                 parent_end_frame,
