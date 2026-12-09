@@ -125,6 +125,7 @@ For raw recording formats, we currently support:
 * **Binary** :py:func:`~spikeinterface.core.read_binary()`
 * **Biocam HDF5** :py:func:`~spikeinterface.extractors.read_biocam()`
 * **CED** :py:func:`~spikeinterface.extractors.read_ced()`
+* **Corticale** :py:func:`~spikeinterface.extractors.read_cortiq()`
 * **EDF** :py:func:`~spikeinterface.extractors.read_edf()`
 * **IBL streaming** :py:func:`~spikeinterface.extractors.read_ibl_recording()`
 * **Intan** :py:func:`~spikeinterface.extractors.read_intan()`
