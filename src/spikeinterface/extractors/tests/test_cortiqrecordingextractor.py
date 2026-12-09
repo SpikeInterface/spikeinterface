@@ -1,5 +1,6 @@
 import numpy as np
 import probeinterface
+import pytest
 
 from spikeinterface.core import load
 from spikeinterface.extractors import read_cortiq
@@ -11,6 +12,8 @@ METADATA_ROWS = {
     "user_aux_number": "2",
     "bin_data_type [µV]": "int16",
     "cux_data_type [digital levels]": "uint16",
+    "shanks_number": "1",
+    "electrodes_position [µm]": "(1:0.0)(2:27.0)(3:0.30)(4:27.30)",
 }
 
 
@@ -47,3 +50,17 @@ def test_cortiq_streams(tmp_path, monkeypatch):
     assert recording_aux.get_num_channels() == 2
     assert np.array_equal(recording_aux.get_traces(), aux)
     assert not recording_aux.has_scaleable_traces()
+
+
+def test_cortiq_probe_from_metadata(tmp_path, monkeypatch):
+    folder_path = tmp_path / "rec.crtq"
+    write_cortiq_folder(folder_path, np.zeros((10, 4), dtype="int16"), np.zeros((10, 2), dtype="uint16"))
+
+    def probe_not_in_library(manufacturer, probe_name):
+        raise FileNotFoundError(probe_name)
+
+    monkeypatch.setattr(probeinterface, "get_probe", probe_not_in_library)
+
+    with pytest.warns(UserWarning, match="metadata"):
+        recording = read_cortiq(folder_path)
+    assert np.array_equal(recording.get_channel_locations(), [[0, 0], [27, 0], [0, 30], [27, 30]])
