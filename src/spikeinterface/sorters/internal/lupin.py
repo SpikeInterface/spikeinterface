@@ -329,9 +329,14 @@ class LupinSorter(ComponentsBasedSorter):
         kept_peaks = peaks[mask]
         kept_labels = clustering_label[mask]
 
+        # sort by segment and sample, the order of the spike vector, so that peaks and labels stay aligned
+        order = np.lexsort((kept_peaks["sample_index"], kept_peaks["segment_index"]))
+        kept_peaks = kept_peaks[order]
+        kept_labels = kept_labels[order]
+        segment_masks = [kept_peaks["segment_index"] == i for i in range(recording.get_num_segments())]
         sorting_pre_peeler = NumpySorting.from_samples_and_labels(
-            kept_peaks["sample_index"],
-            kept_labels,
+            [kept_peaks["sample_index"][m] for m in segment_masks],
+            [kept_labels[m] for m in segment_masks],
             sampling_frequency,
             unit_ids=unit_ids,
         )
