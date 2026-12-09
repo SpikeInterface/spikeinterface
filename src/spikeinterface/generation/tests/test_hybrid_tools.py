@@ -16,6 +16,21 @@ from spikeinterface.generation.hybrid_tools import (
 )
 
 
+def _make_templates(num_units=10, num_channels=16, ms_before=1.0, ms_after=3.0, seed=0):
+    """Helper to build a Templates object (with probe) from a generated recording."""
+    rec, _ = generate_ground_truth_recording(
+        sampling_frequency=20000, durations=[5], num_channels=num_channels, seed=seed
+    )
+    channel_locations = rec.get_channel_locations()
+    unit_locations = generate_unit_locations(num_units, channel_locations=channel_locations, seed=seed)
+    templates_array = generate_templates(
+        channel_locations, unit_locations, rec.sampling_frequency, ms_before, ms_after, seed=seed
+    )
+    nbefore = ms_to_samples(ms_before, rec.sampling_frequency)
+    templates = Templates(templates_array, rec.sampling_frequency, nbefore, True, None, None, None, rec.get_probe())
+    return templates
+
+
 def test_generate_hybrid_no_motion():
     rec, _ = generate_ground_truth_recording(sampling_frequency=20000, seed=0)
     hybrid, _ = generate_hybrid_recording(rec, seed=0)
@@ -33,7 +48,7 @@ def test_generate_hybrid_with_sorting():
     assert rec.get_num_frames() == hybrid.get_num_frames()
     assert rec.get_num_segments() == hybrid.get_num_segments()
     assert np.array_equal(rec.get_channel_locations(), hybrid.get_channel_locations())
-    assert sorting_hybrid.get_num_units() == len(hybrid.templates)
+    assert sorting_hybrid.get_num_units() == hybrid.drifting_templates.num_units
 
 
 def test_generate_hybrid_motion():
@@ -65,13 +80,48 @@ def test_generate_hybrid_from_templates():
     )
     nbefore = ms_to_samples(ms_before, rec.sampling_frequency)
     templates = Templates(templates_array, rec.sampling_frequency, nbefore, True, None, None, None, rec.get_probe())
-    hybrid, sorting_hybrid = generate_hybrid_recording(rec, templates=templates, seed=0)
-    assert np.array_equal(hybrid.templates, templates.templates_array)
+    hybrid, sorting_hybrid = generate_hybrid_recording(rec, templates=templates, relocate_units=False, seed=0)
+    # use allclose (not array_equal): interpolation onto the target probe introduces platform-dependent
+    # float noise (e.g. macOS Accelerate BLAS), even though the templates are injected at their own locations
+    assert np.allclose(hybrid.drifting_templates.templates_array, templates.templates_array)
     assert rec.get_num_channels() == hybrid.get_num_channels()
     assert rec.get_num_frames() == hybrid.get_num_frames()
     assert rec.get_num_segments() == hybrid.get_num_segments()
     assert np.array_equal(rec.get_channel_locations(), hybrid.get_channel_locations())
     assert sorting_hybrid.get_num_units() == num_units
+
+
+def test_generate_hybrid_relocate_units():
+    templates = _make_templates(num_units=10)
+    rec, _ = generate_ground_truth_recording(sampling_frequency=20000, durations=[10], num_channels=16, seed=0)
+    hybrid, sorting_hybrid = generate_hybrid_recording(rec, templates=templates, relocate_units=True, seed=0)
+    assert rec.get_num_channels() == hybrid.get_num_channels()
+    assert rec.get_num_frames() == hybrid.get_num_frames()
+    assert sorting_hybrid.get_num_units() == templates.num_units
+
+
+def test_generate_hybrid_with_unit_locations():
+    num_units = 10
+    templates = _make_templates(num_units=num_units)
+    rec, _ = generate_ground_truth_recording(sampling_frequency=20000, durations=[10], num_channels=16, seed=0)
+    # margin_um=0 keeps unit_locations within the (small) probe's footprint, so relocation stays interpolatable
+    unit_locations = generate_unit_locations(
+        num_units, channel_locations=rec.get_channel_locations(), margin_um=0, seed=1
+    )
+    hybrid, sorting_hybrid = generate_hybrid_recording(rec, templates=templates, unit_locations=unit_locations, seed=0)
+    assert sorting_hybrid.get_num_units() == num_units
+    assert np.array_equal(sorting_hybrid.get_property("gt_unit_locations"), unit_locations)
+
+
+def test_generate_hybrid_reproducible():
+    # the seed must propagate to the internal generate_unit_locations() call so that two calls
+    # with the same seed produce identical recordings (default path, templates auto-generated).
+    rec, _ = generate_ground_truth_recording(sampling_frequency=20000, durations=[5], num_channels=16, seed=0)
+    hybrid_a, _ = generate_hybrid_recording(rec, seed=0)
+    hybrid_b, _ = generate_hybrid_recording(rec, seed=0)
+    traces_a = hybrid_a.get_traces(start_frame=0, end_frame=2000)
+    traces_b = hybrid_b.get_traces(start_frame=0, end_frame=2000)
+    assert np.array_equal(traces_a, traces_b)
 
 
 @pytest.mark.skip("Spykingcircus2 is not stable enought for estimating templates from recording")

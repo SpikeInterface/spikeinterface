@@ -4,18 +4,11 @@ from pathlib import Path
 import importlib
 import numpy as np
 
-hdbscan_spec = importlib.util.find_spec("hdbscan")
-if hdbscan_spec is not None:
-    HAVE_HDBSCAN = True
-    import hdbscan
-else:
-    HAVE_HDBSCAN = False
-
 from spikeinterface.core.base import minimum_spike_dtype
 from spikeinterface.core.core_tools import ms_to_samples
 from spikeinterface.core.waveform_tools import estimate_templates
 from spikeinterface.sortingcomponents.clustering.merging_tools import merge_peak_labels_from_templates
-from spikeinterface.sortingcomponents.waveforms.savgol_denoiser import SavGolDenoiser
+from spikeinterface.sortingcomponents.waveforms.denoising.savgol_denoiser import SavGolDenoiser
 from spikeinterface.sortingcomponents.waveforms.features_from_peaks import RandomProjectionsFeature
 from spikeinterface.core.template import Templates
 from spikeinterface.core.node_pipeline import (
@@ -23,6 +16,14 @@ from spikeinterface.core.node_pipeline import (
     ExtractSparseWaveforms,
     PeakRetriever,
 )
+
+
+hdbscan_spec = importlib.util.find_spec("hdbscan")
+if hdbscan_spec is not None:
+    HAVE_HDBSCAN = True
+    import hdbscan
+else:
+    HAVE_HDBSCAN = False
 
 
 class RandomProjectionClustering:

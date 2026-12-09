@@ -1,7 +1,7 @@
 import pytest
 
 from spikeinterface.core.node_pipeline import run_node_pipeline, PeakRetriever, ExtractDenseWaveforms
-from spikeinterface.sortingcomponents.waveforms.neural_network_denoiser import SingleChannelDenoiser
+from spikeinterface.sortingcomponents.waveforms.denoising.neural_network_denoiser import SingleChannelDenoiser
 
 
 def test_single_channel_toy_denoiser_in_peak_pipeline(generated_recording, detected_peaks, chunk_executor_kwargs):
@@ -83,7 +83,7 @@ def test_single_channel_yass_denoiser_wrong_shape(generated_recording_30khz, det
         recording, parents=[peak_retriever], nbefore=nbefore, nafter=nafter, return_output=True
     )
     with pytest.raises(ValueError):
-        yass_denoiser = SingleChannelDenoiser(
+        _ = SingleChannelDenoiser(
             recording,
             parents=[peak_retriever, waveform_extraction],
             repo_id="spikeinterface/waveform_denoiser",
@@ -96,4 +96,4 @@ def test_single_channel_yass_denoiser_wrong_shape(generated_recording_30khz, det
         model_name="yass_ibl",
     )
     with pytest.raises(ValueError):
-        yass_denoiser = SingleChannelDenoiser(recording, parents=[peak_retriever, waveform_extraction], model=model)
+        _ = SingleChannelDenoiser(recording, parents=[peak_retriever, waveform_extraction], model=model)

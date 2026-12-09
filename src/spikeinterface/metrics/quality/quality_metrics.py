@@ -61,7 +61,23 @@ class ComputeQualityMetrics(BaseMetricExtension):
             self.params["metric_params"] = qm_params
             del self.params["qm_params"]
 
-        # handle metric names change: isolation_distance/l_ratio merged into mahalanobis
+        # handle metric names and parameters change: isolation_distance/l_ratio merged into mahalanobis
+        isolation_distance_legacy_params = self.params["metric_params"].pop("isolation_distance", None)
+        l_ratio_legacy_params = self.params["metric_params"].pop("l_ratio", None)
+        if "mahalanobis" not in self.params["metric_params"]:
+            if isolation_distance_legacy_params is not None and l_ratio_legacy_params is not None:
+                if isolation_distance_legacy_params != l_ratio_legacy_params:
+                    warnings.warn(
+                        "Legacy isolation_distance and l_ratio parameters do not match. "
+                        "Using isolation_distance parameters for mahalanobis and discarding l_ratio parameters.",
+                        stacklevel=2,
+                    )
+                self.params["metric_params"]["mahalanobis"] = isolation_distance_legacy_params
+            elif isolation_distance_legacy_params is not None:
+                self.params["metric_params"]["mahalanobis"] = isolation_distance_legacy_params
+            elif l_ratio_legacy_params is not None:
+                self.params["metric_params"]["mahalanobis"] = l_ratio_legacy_params
+
         if "isolation_distance" in self.params["metric_names"]:
             self.params["metric_names"].remove("isolation_distance")
             if "mahalanobis" not in self.params["metric_names"]:
@@ -70,6 +86,29 @@ class ComputeQualityMetrics(BaseMetricExtension):
             self.params["metric_names"].remove("l_ratio")
             if "mahalanobis" not in self.params["metric_names"]:
                 self.params["metric_names"].append("mahalanobis")
+
+        # handle metric names and parameters change: nn_isolation/nn_noise_overlap merged into nn_advanced
+        nn_legacy_params = {
+            name: self.params["metric_params"].pop(name, None) for name in ("nn_isolation", "nn_noise_overlap")
+        }
+        nn_computed = [name for name in nn_legacy_params if name in self.params["metric_names"]]
+        if "nn_advanced" not in self.params["metric_params"]:
+            # take the parameters of the legacy metrics that were computed, nn_isolation first
+            sources = nn_computed if len(nn_computed) > 0 else list(nn_legacy_params)
+            candidates = [nn_legacy_params[name] for name in sources if nn_legacy_params[name] is not None]
+            if len(nn_computed) == 2 and len(candidates) == 2 and candidates[0] != candidates[1]:
+                warnings.warn(
+                    "Legacy nn_isolation and nn_noise_overlap parameters do not match. nn_advanced takes the "
+                    "nn_isolation parameters; nn_noise_overlap values recomputed later (e.g. after merging units) "
+                    "will use them too.",
+                    stacklevel=2,
+                )
+            if len(candidates) > 0:
+                self.params["metric_params"]["nn_advanced"] = candidates[0]
+        for name in nn_computed:
+            self.params["metric_names"].remove(name)
+        if len(nn_computed) > 0 and "nn_advanced" not in self.params["metric_names"]:
+            self.params["metric_names"].append("nn_advanced")
 
         # handle removal of peak_sign from metrics module
         if "amplitude_cutoff" in self.params["metric_names"]:

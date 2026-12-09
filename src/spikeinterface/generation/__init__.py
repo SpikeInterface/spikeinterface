@@ -1,5 +1,5 @@
 from .drift_tools import (
-    move_dense_templates,
+    move_all_dense_templates_by_displacement,
     interpolate_templates,
     DriftingTemplates,
     InjectDriftingTemplatesRecording,
@@ -11,7 +11,6 @@ from .hybrid_tools import (
     estimate_templates_from_recording,
     select_templates,
     scale_template_to_range,
-    relocate_templates,
 )
 from .noise_tools import generate_noise, NoiseGeneratorRecording, noise_generator_recording
 
@@ -34,7 +33,6 @@ from .template_database import (
 from spikeinterface.core.generate import (
     generate_recording,
     generate_sorting,
-    generate_snippets,
     generate_templates,
     generate_recording_by_size,
     generate_ground_truth_recording,

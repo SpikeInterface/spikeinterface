@@ -5,11 +5,9 @@ from spikeinterface.core import (
     NumpyRecording,
     NpzSortingExtractor,
     NumpySorting,
-    NpySnippetsExtractor,
     read_binary,
     read_zarr,
     read_npz_sorting,
-    read_npy_snippets,
 )
 
 from spikeinterface.core.zarrextractors import (
@@ -20,7 +18,7 @@ from spikeinterface.core.zarrextractors import (
 
 # sorting/recording/event from neo
 from .neoextractors import *
-from .neoextractors import read_neuroscope
+from .neoextractors import neo_recording_extractors_dict, neo_sorting_extractors_dict, neo_event_extractors_dict
 from .neoextractors.intan import read_split_intan_files, IntanSplitFilesRecordingExtractor
 
 # non-NEO objects implemented in neo folder
@@ -42,6 +40,7 @@ from .cbin_ibl import CompressedBinaryIblExtractor, read_cbin_ibl
 from .iblextractors import IblRecordingExtractor, IblSortingExtractor, read_ibl_recording, read_ibl_sorting
 from .mcsh5extractors import MCSH5RecordingExtractor, read_mcsh5
 from .whitematterrecordingextractor import WhiteMatterRecordingExtractor, read_whitematter
+from .cortiqrecordingextractor import CortiQRecordingExtractor, read_cortiq
 
 # sorting extractors in relation with a sorter
 from .cellexplorersortingextractor import CellExplorerSortingExtractor, read_cellexplorer
@@ -71,9 +70,6 @@ from .shybridextractors import (
     read_shybrid_recording,
     read_shybrid_sorting,
 )
-
-# snippers
-from .waveclussnippetstextractors import WaveClusSnippetsExtractor, read_waveclus_snippets
 
 # misc
 from .alfsortingextractor import ALFSortingExtractor, read_alf_sorting
@@ -122,6 +118,7 @@ _recording_extractor_full_dict = {
         wrapper_string="read_sinaps_research_platform_h5", wrapper_class=read_sinaps_research_platform_h5
     ),
     WhiteMatterRecordingExtractor: dict(wrapper_string="read_whitematter", wrapper_class=read_whitematter),
+    CortiQRecordingExtractor: dict(wrapper_string="read_cortiq", wrapper_class=read_cortiq),
 }
 _recording_extractor_full_dict.update(neo_recording_extractors_dict)
 
@@ -154,11 +151,6 @@ _sorting_extractor_full_dict.update(neo_sorting_extractors_dict)
 # events only from neo
 _event_extractor_full_dict = neo_event_extractors_dict
 
-_snippets_extractor_full_dict = {
-    NpySnippetsExtractor: dict(wrapper_string="read_npy_snippets", wrapper_class=read_npy_snippets),
-    WaveClusSnippetsExtractor: dict(wrapper_string="read_waveclus_snippets", wrapper_class=read_waveclus_snippets),
-}
-
 ############################################################################################################
 # Organize the possible extractors into a user facing format with keys being extractor names
 # (e.g. 'intan' , 'kilosort') and values being the appropriate Extractor class returned as its wrapper
@@ -181,24 +173,18 @@ event_extractor_full_dict = {
     event_class.__name__.replace("Event", "").replace("Extractor", "").lower(): event_func["wrapper_class"]
     for event_class, event_func in _event_extractor_full_dict.items()
 }
-snippets_extractor_full_dict = {
-    snippets_class.__name__.replace("Snippets", "").replace("Extractor", "").lower(): snippets_func["wrapper_class"]
-    for snippets_class, snippets_func in _snippets_extractor_full_dict.items()
-}
 
 
 # we only do the functions in the init rather than pull in the classes
 __all__ = [func["wrapper_string"] for func in _recording_extractor_full_dict.values()]
 __all__ += [func["wrapper_string"] for func in _sorting_extractor_full_dict.values()]
 __all__ += [func["wrapper_string"] for func in _event_extractor_full_dict.values()]
-__all__ += [func["wrapper_string"] for func in _snippets_extractor_full_dict.values()]
 __all__.extend(
     [
         "read_nwb",  # convenience function for multiple nwb formats
         "recording_extractor_full_dict",
         "sorting_extractor_full_dict",
         "event_extractor_full_dict",
-        "snippets_extractor_full_dict",
         "read_binary",  # convenience function for binary formats
         "read_zarr",
         "read_neuroscope",  # convenience function for neuroscope

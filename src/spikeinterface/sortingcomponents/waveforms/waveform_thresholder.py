@@ -4,10 +4,11 @@ import operator
 from typing import Literal
 
 from spikeinterface.core import BaseRecording, get_noise_levels
-from spikeinterface.core.node_pipeline import PipelineNode, WaveformsNode, find_parent_of_type
+from spikeinterface.core.node_pipeline import PipelineNode
+from .waveform_utils import WaveformTransformer
 
 
-class WaveformThresholder(WaveformsNode):
+class WaveformThresholder(WaveformTransformer):
     """
     A node that performs waveform thresholding based on a selected feature.
 
@@ -31,7 +32,7 @@ class WaveformThresholder(WaveformsNode):
     noise_levels: array of None, default: None
         The noise levels to determine the thresholds
     random_chunk_kwargs: dict, default: dict()
-        Parameters for computing noise levels, if not provided (sub optimal)
+        The `random_slices_kwargs` of `get_noise_levels()`, used when `noise_levels` is not provided (sub optimal)
     operator: callable, default: operator.le (less or equal)
         Comparator to flag values that should be set to 0
     """
@@ -47,19 +48,13 @@ class WaveformThresholder(WaveformsNode):
         random_chunk_kwargs: dict = {},
         operator: callable = operator.le,
     ):
-        waveform_extractor = find_parent_of_type(parents, WaveformsNode)
-        if waveform_extractor is None:
-            raise TypeError(f"SavGolDenoiser should have a single {WaveformsNode.__name__} in its parents")
-
         super().__init__(
             recording,
-            waveform_extractor.ms_before,
-            waveform_extractor.ms_after,
             return_output=return_output,
             parents=parents,
         )
         assert feature in ["ptp", "mean", "energy", "peak_voltage"], (
-            f"{feature} is not a valid feature" " must be one of 'ptp', 'mean', 'energy'," " or 'peak_voltage'"
+            f"{feature} is not a valid feature must be one of 'ptp', 'mean', 'energy', or 'peak_voltage'"
         )
 
         self.threshold = threshold
@@ -68,7 +63,9 @@ class WaveformThresholder(WaveformsNode):
 
         self.noise_levels = noise_levels
         if self.noise_levels is None:
-            self.noise_levels = get_noise_levels(self.recording, **random_chunk_kwargs, return_in_uV=False)
+            self.noise_levels = get_noise_levels(
+                self.recording, random_slices_kwargs=random_chunk_kwargs, return_in_uV=False
+            )
 
         self._kwargs.update(
             dict(feature=feature, threshold=threshold, operator=operator, noise_levels=self.noise_levels)

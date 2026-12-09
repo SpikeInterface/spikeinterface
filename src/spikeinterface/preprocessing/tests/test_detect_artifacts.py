@@ -1,6 +1,8 @@
+import warnings
+
 import numpy as np
 
-from spikeinterface.core import generate_recording, NumpyRecording
+from spikeinterface.core import NumpyRecording
 from spikeinterface.preprocessing import (
     detect_artifact_periods,
     detect_saturation_periods,
@@ -41,7 +43,6 @@ def test_detect_artifact_by_envelope(debug_plots):
     )
 
     if debug_plots:
-        import matplotlib
         import matplotlib.pyplot as plt
 
         plt.plot(envelope.get_traces(), color="r", lw=3)
@@ -151,7 +152,6 @@ def test_detect_saturation_periods(debug_plots):
     offset = 0
 
     if debug_plots:
-        import matplotlib
         import matplotlib.pyplot as plt
 
         plt.plot(data_seg_1)
@@ -206,12 +206,12 @@ def test_detect_saturation_periods(debug_plots):
     for seg_periods, seg_offset in zip([seg_1_periods, seg_2_periods], offsets):
         slow_period_idx = np.argmin(np.abs(seg_periods["start_sample_index"] - start_slow_artifact))
         slow_period = seg_periods[slow_period_idx]
-        assert (
-            slow_period["start_sample_index"] >= start_rising_sample + tolerance_samples
-        ), "Slow artifact period starts in the rising phase"
-        assert (
-            slow_period["end_sample_index"] <= stop_falling_sample + seg_offset - tolerance_samples
-        ), "Slow artifact period ends in the falling phase"
+        assert slow_period["start_sample_index"] >= start_rising_sample + tolerance_samples, (
+            "Slow artifact period starts in the rising phase"
+        )
+        assert slow_period["end_sample_index"] <= stop_falling_sample + seg_offset - tolerance_samples, (
+            "Slow artifact period ends in the falling phase"
+        )
 
     # Just do a quick test that a threshold slightly over the sat value is not detected.
     # In this case we only see the derivative threshold detection. We do not play around with this
@@ -330,6 +330,7 @@ def test_detect_saturation_signed():
 
 def test_detect_and_remove_artifacts():
     import scipy.signal
+    from spikeinterface.core import load
 
     num_chans = 32
     sampling_frequency = 30000
@@ -366,6 +367,34 @@ def test_detect_and_remove_artifacts():
     assert traces[sat_start + 100, 0] == 0, "Saturated samples should be zeroed"
     assert traces[0, 0] != 0, "Non-saturated samples should not be zeroed"
 
+    # noise mode on an int16 recording
+    filled = detect_and_remove_artifacts(
+        recording,
+        method="saturation",
+        method_kwargs=dict(saturation_threshold_uV=sat_value * 0.98),
+        job_kwargs=job_kwargs,
+        mode="noise",
+    )
+    assert filled.get_traces().dtype == recording.dtype
+
+    # a wider taper reaches samples that the default one (7 samples) leaves untouched
+    tapered = detect_and_remove_artifacts(
+        recording,
+        method="saturation",
+        method_kwargs=dict(saturation_threshold_uV=sat_value * 0.98),
+        job_kwargs=job_kwargs,
+        mode="apodization",
+        apodization_samples=101,
+    )
+    assert np.all(tapered.get_traces(start_frame=sat_start - 50, end_frame=sat_start - 49) == 0)
+    # recordings saved before 0.107.0 store the taper length as `apodization`
+    old_dict = tapered.to_dict()
+    old_dict["kwargs"]["apodization"] = old_dict["kwargs"].pop("apodization_samples")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        reloaded = load(old_dict)
+    assert np.array_equal(reloaded.get_traces(), tapered.get_traces())
+
     # recording_to_detect: detect on raw recording, silence a separate (processed) recording
     # We use the same recording here just to exercise the code path
     cleaned_with_detect = detect_and_remove_artifacts(
@@ -376,6 +405,45 @@ def test_detect_and_remove_artifacts():
         job_kwargs=job_kwargs,
     )
     assert np.array_equal(cleaned.get_traces(), cleaned_with_detect.get_traces())
+
+    # without a seed, a copy rebuilt from the recording's dict generates the same noise
+    filled = detect_and_remove_artifacts(
+        recording.astype("float32"),
+        method="saturation",
+        method_kwargs=dict(saturation_threshold_uV=sat_value * 0.98),
+        job_kwargs=job_kwargs,
+        mode="noise",
+    )
+    assert np.array_equal(filled.get_traces(), load(filled.to_dict()).get_traces())
+
+
+def test_detect_and_remove_artifacts_json_roundtrip(tmp_path):
+    from spikeinterface.core import load
+
+    num_chans = 8
+    data = np.zeros((30000, num_chans), dtype="float32")
+    data[100:110, :] = 2000
+    data[5000:5003, :] = -2000
+    recording = NumpyRecording(data, 30000.0)
+    recording.set_channel_gains(1.0)
+    recording.set_channel_offsets(0.0)
+    # save to binary so that the recording is JSON-serializable
+    recording = recording.save(folder=tmp_path / "raw")
+
+    # signed periods (with events) and empty periods (no events) must survive a JSON round-trip
+    for name, threshold in [("signed", 1000.0), ("empty", 5000.0)]:
+        cleaned = detect_and_remove_artifacts(
+            recording, method="saturation", method_kwargs=dict(saturation_threshold_uV=threshold, signed=True)
+        )
+        cleaned.dump_to_json(tmp_path / f"{name}.json")
+        reloaded = load(tmp_path / f"{name}.json")
+        # compare values: empty signed periods reload with the base dtype (no "sign" field to infer)
+        assert reloaded.periods.tolist() == cleaned.periods.tolist()
+        assert np.array_equal(reloaded.get_traces(), cleaned.get_traces())
+        if name == "signed":
+            assert list(reloaded.periods["sign"]) == ["positive", "negative"]
+        else:
+            assert len(reloaded.periods) == 0
 
 
 if __name__ == "__main__":

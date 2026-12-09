@@ -2,7 +2,7 @@ import numpy as np
 
 
 from spikeinterface.core.base import base_period_dtype
-from spikeinterface.core.core_tools import define_function_handling_dict_from_class
+from spikeinterface.core.core_tools import define_function_handling_dict_from_class, _ensure_seed
 from spikeinterface.core.recording_tools import get_noise_levels, get_chunk_with_margin
 from spikeinterface.core.generate import MockRecording
 
@@ -43,7 +43,7 @@ class SilencedPeriodsRecording(BasePreprocessor):
         Random seed for the noise fill (only used when ``mode="noise"``): both the
         per-channel noise-level estimation (`spikeinterface.core.get_noise_levels`) and
         the generated noise. Takes precedence over ``noise_levels_kwargs["random_slices_kwargs"]["seed"]``
-        if present.
+        if present. If None, a seed is drawn and stored with the recording, so its copies generate the same noise.
     **noise_levels_kwargs : Keyword arguments for `spikeinterface.core.get_noise_levels()` function
 
     Returns
@@ -79,6 +79,15 @@ class SilencedPeriodsRecording(BasePreprocessor):
                 "list_periods is deprecated. Please specify periods, which should be a np.array with "
                 f"dtype {base_period_dtype}"
             )
+            if isinstance(periods, list):
+                # periods reloaded from json are a list of [segment_index, start_sample_index, end_sample_index(, sign)]
+                if len(periods) == 0 or len(periods[0]) == 3:
+                    artifact_dtype = base_period_dtype
+                elif len(periods[0]) == 4:
+                    artifact_dtype = np.dtype(base_period_dtype + [("sign", "U8")])
+                else:
+                    raise ValueError("Invalid period format. Each period should have 3 or 4 elements.")
+                periods = np.array([tuple(period) for period in periods], dtype=artifact_dtype)
             if not isinstance(periods, np.ndarray):
                 raise ValueError(f"periods must be a np.array with dtype {base_period_dtype}")
 
@@ -95,18 +104,19 @@ class SilencedPeriodsRecording(BasePreprocessor):
         assert mode in available_modes, f"mode {mode} is not an available mode: {available_modes}"
 
         if mode in ["noise"]:
+            seed = _ensure_seed(seed)
             if noise_levels is None:
                 random_slices_kwargs = noise_levels_kwargs.pop("random_slices_kwargs", {}).copy()
                 random_slices_kwargs["seed"] = seed
                 noise_levels = get_noise_levels(
-                    recording, return_in_uV=False, random_slices_kwargs=random_slices_kwargs
+                    recording, return_in_uV=False, random_slices_kwargs=random_slices_kwargs, **noise_levels_kwargs
                 )
 
             mock_noise = MockRecording(
                 num_channels=recording.get_num_channels(),
                 sampling_frequency=recording.sampling_frequency,
                 durations=[recording.select_segments(i).get_duration() for i in range(recording.get_num_segments())],
-                dtype=recording.dtype,
+                dtype=recording.dtype if recording.dtype in (np.float32, np.float64) else "float32",
                 seed=seed,
                 strategy="on_the_fly",
                 noise_block_size=int(recording.sampling_frequency),
@@ -132,8 +142,7 @@ class SilencedPeriodsRecording(BasePreprocessor):
             )
             self.add_recording_segment(rec_segment)
 
-        # the base_period_dtype is a structured dtype, which is not json serializable
-        self._serializability["json"] = False
+        self._periods = periods
 
         self._kwargs = dict(
             recording=recording,
@@ -143,6 +152,10 @@ class SilencedPeriodsRecording(BasePreprocessor):
             noise_levels=noise_levels,
             apodization_samples=apodization_samples,
         )
+
+    @property
+    def periods(self):
+        return self._periods
 
 
 def _all_period_list_to_periods_vec(list_periods, num_seg):
@@ -165,7 +178,8 @@ def _all_period_list_to_periods_vec(list_periods, num_seg):
 
 def _check_periods(periods, num_seg):
     # check dtype
-    if any(col not in np.dtype(base_period_dtype).fields for col in periods.dtype.fields):
+    # extra fields (e.g. "sign") are allowed, but the base fields are required
+    if any(col not in periods.dtype.fields for col in np.dtype(base_period_dtype).fields):
         raise ValueError(f"periods must be a np.array with dtype {base_period_dtype}")
 
     # check non overlap and non negative

@@ -8,12 +8,11 @@ from spikeinterface.core import generate_ground_truth_recording
 from spikeinterface.core import create_sorting_analyzer
 from spikeinterface.core import Templates
 
-from spikeinterface.core.sortinganalyzer import _extension_children, _get_children_dependencies
+from spikeinterface.core.sortinganalyzer import _get_children_dependencies
 
 import numpy as np
-from spikeinterface.core.core_tools import _is_zarr_write_supported
 
-analyzer_formats = ("memory", "binary_folder", "zarr") if _is_zarr_write_supported() else ("memory", "binary_folder")
+analyzer_formats = ("memory", "binary_folder", "zarr")
 
 
 def get_sorting_analyzer(cache_folder, format="memory", sparse=True):
@@ -41,7 +40,7 @@ def get_sorting_analyzer(cache_folder, format="memory", sparse=True):
     elif format == "binary_folder":
         folder = cache_folder / f"test_ComputeWaveforms_{format}"
     elif format == "zarr":
-        folder = cache_folder / f"test_ComputeWaveforms.zarr"
+        folder = cache_folder / "test_ComputeWaveforms.zarr"
     if folder and folder.exists():
         shutil.rmtree(folder)
 
@@ -67,17 +66,16 @@ def _check_result_extension(sorting_analyzer, extension_name, cache_folder):
             folder = None
 
         # check unit slice
+        original_data = sorting_analyzer.get_extension(extension_name).data
         keep_unit_ids = sorting_analyzer.sorting.unit_ids[::2]
         sorting_analyzer2 = sorting_analyzer.select_units(unit_ids=keep_unit_ids, format=format, folder=folder)
 
         data = sorting_analyzer2.get_extension(extension_name).data
-        # for k, arr in data.items():
-        #     print(k, arr.shape)
+        for k in original_data:
+            assert k in data
 
 
-@pytest.mark.parametrize(
-    "format", ["memory", "binary_folder", pytest.param("zarr", marks=pytest.mark.requires_zarr_write)]
-)
+@pytest.mark.parametrize("format", ["memory", "binary_folder", "zarr"])
 @pytest.mark.parametrize(
     "sparse",
     [
@@ -96,7 +94,7 @@ def test_ComputeRandomSpikes(format, sparse, create_cache_folder):
 
     print("Checking results")
     _check_result_extension(sorting_analyzer, "random_spikes", cache_folder)
-    print("Delering extension")
+    print("Deleting extension")
     sorting_analyzer.delete_extension("random_spikes")
 
     print("Re-computing random spikes")
@@ -106,10 +104,14 @@ def test_ComputeRandomSpikes(format, sparse, create_cache_folder):
 
     _check_result_extension(sorting_analyzer, "random_spikes", cache_folder)
 
+    ext = sorting_analyzer.compute(
+        "random_spikes", method="percentage", percentage=0.1, max_spikes_per_unit=10_000, seed=2205
+    )
+    num_spikes = sorting_analyzer.sorting.count_num_spikes_per_unit(outputs="array")
+    assert ext.data["random_spikes_indices"].size == np.sum((num_spikes * 0.1).astype(int))
 
-@pytest.mark.parametrize(
-    "format", ["memory", "binary_folder", pytest.param("zarr", marks=pytest.mark.requires_zarr_write)]
-)
+
+@pytest.mark.parametrize("format", ["memory", "binary_folder", "zarr"])
 @pytest.mark.parametrize("sparse", [True, False])
 def test_ComputeWaveforms(format, sparse, create_cache_folder):
     cache_folder = create_cache_folder
@@ -117,12 +119,10 @@ def test_ComputeWaveforms(format, sparse, create_cache_folder):
 
     job_kwargs = dict(n_jobs=2, chunk_duration="1s", progress_bar=True)
     sorting_analyzer.compute("random_spikes", max_spikes_per_unit=50, seed=2205)
-    ext = sorting_analyzer.compute("waveforms", **job_kwargs)
-    wfs = ext.data["waveforms"]
+    _ = sorting_analyzer.compute("waveforms", **job_kwargs)
     _check_result_extension(sorting_analyzer, "waveforms", cache_folder)
 
 
-@pytest.mark.requires_zarr_write
 @pytest.mark.parametrize("sparse", [False, True])
 def test_ComputeWaveforms_consistent_across_formats(create_cache_folder, sparse):
     # Computing waveforms (and templates) on memory / binary_folder / zarr analyzers with the same
@@ -178,9 +178,7 @@ def test_ComputeWaveforms_consistent_across_formats(create_cache_folder, sparse)
     assert np.array_equal(zarr_waveforms, wfs_mem)
 
 
-@pytest.mark.parametrize(
-    "format", ["memory", "binary_folder", pytest.param("zarr", marks=pytest.mark.requires_zarr_write)]
-)
+@pytest.mark.parametrize("format", ["memory", "binary_folder", "zarr"])
 @pytest.mark.parametrize("sparse", [True, False])
 def test_ComputeTemplates(format, sparse, create_cache_folder):
     cache_folder = create_cache_folder
@@ -220,8 +218,10 @@ def test_ComputeTemplates(format, sparse, create_cache_folder):
 
     # ask for more operator later
     temp_ext = sorting_analyzer.get_extension("templates")
-    templated_median = temp_ext.get_templates(operator="median")
+    template_median = temp_ext.get_templates(operator="median")
+    assert template_median is not None
     templated_per_5 = temp_ext.get_templates(operator="percentile", percentile=5.0)
+    assert templated_per_5 is not None
 
     # they all should be in data
     data = sorting_analyzer.get_extension("templates").data
@@ -269,9 +269,7 @@ def test_ComputeTemplates(format, sparse, create_cache_folder):
     _check_result_extension(sorting_analyzer, "templates", cache_folder)
 
 
-@pytest.mark.parametrize(
-    "format", ["memory", "binary_folder", pytest.param("zarr", marks=pytest.mark.requires_zarr_write)]
-)
+@pytest.mark.parametrize("format", ["memory", "binary_folder", "zarr"])
 @pytest.mark.parametrize("sparse", [True, False])
 def test_ComputeNoiseLevels(format, sparse, create_cache_folder):
     cache_folder = create_cache_folder
@@ -285,13 +283,26 @@ def test_ComputeNoiseLevels(format, sparse, create_cache_folder):
 
 
 def test_get_children_dependencies():
-    assert "waveforms" in _extension_children["random_spikes"]
-
-    rs_children = _get_children_dependencies("random_spikes")
+    extensions = {"random_spikes": {}, "waveforms": {}, "templates": {}}
+    rs_children = _get_children_dependencies("random_spikes", extensions)
     assert "waveforms" in rs_children
     assert "templates" in rs_children
-
     assert rs_children.index("waveforms") < rs_children.index("templates")
+
+    # "templates" depends on "random_spikes|waveforms": both alternatives are parents
+    assert _get_children_dependencies("waveforms", extensions) == ["templates"]
+    # children not computed are not returned
+    assert _get_children_dependencies("random_spikes", {"random_spikes": {}}) == []
+
+
+def test_get_children_dependencies_optional():
+    import spikeinterface.metrics  # noqa: F401 registers quality_metrics
+
+    # quality_metrics only optionally depends on spike_amplitudes, through its metrics
+    extensions = {"spike_amplitudes": {}, "quality_metrics": {"metric_names": ["amplitude_cutoff"]}}
+    assert _get_children_dependencies("spike_amplitudes", extensions) == ["quality_metrics"]
+    extensions["quality_metrics"] = {"metric_names": ["firing_rate"]}
+    assert _get_children_dependencies("spike_amplitudes", extensions) == []
 
 
 def test_delete_on_recompute(create_cache_folder):
@@ -302,9 +313,35 @@ def test_delete_on_recompute(create_cache_folder):
     sorting_analyzer.compute("templates")
 
     # re compute random_spikes should delete waveforms and templates
-    sorting_analyzer.compute("random_spikes")
+    with pytest.warns(UserWarning, match="Deleted extensions"):
+        sorting_analyzer.compute("random_spikes")
     assert sorting_analyzer.get_extension("templates") is None
     assert sorting_analyzer.get_extension("waveforms") is None
+
+    # metric extensions only lose the metrics depending on the recomputed extension
+    import spikeinterface.metrics  # noqa: F401 registers quality_metrics
+    from spikeinterface.core import load_sorting_analyzer
+
+    sorting_analyzer = get_sorting_analyzer(cache_folder, format="binary_folder", sparse=False)
+    sorting_analyzer.compute(
+        {
+            "random_spikes": {},
+            "templates": {},
+            "noise_levels": {},
+            "quality_metrics": {"metric_names": ["snr", "firing_rate"]},
+        }
+    )
+    with pytest.warns(UserWarning, match="Removed metrics"):
+        sorting_analyzer.compute("noise_levels")
+    for analyzer in (sorting_analyzer, load_sorting_analyzer(sorting_analyzer.folder)):
+        qm = analyzer.get_extension("quality_metrics")
+        assert qm.params["metric_names"] == ["firing_rate"]
+        assert list(qm.get_data().columns) == ["firing_rate"]
+
+    # if all metrics depend on it, the extension is deleted
+    sorting_analyzer.compute("quality_metrics", metric_names=["snr"], delete_existing_metrics=True)
+    sorting_analyzer.compute("noise_levels")
+    assert sorting_analyzer.get_extension("quality_metrics") is None
 
 
 def test_compute_several(create_cache_folder):

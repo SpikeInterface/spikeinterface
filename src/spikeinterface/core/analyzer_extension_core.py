@@ -72,7 +72,14 @@ class ComputeRandomSpikes(AnalyzerExtension):
     def _set_params(
         self, method="uniform", max_spikes_per_unit=500, margin_size=None, seed=None, percentage=None, maximum_rate=None
     ):
-        params = dict(method=method, max_spikes_per_unit=max_spikes_per_unit, margin_size=margin_size, seed=seed)
+        params = dict(
+            method=method,
+            max_spikes_per_unit=max_spikes_per_unit,
+            margin_size=margin_size,
+            seed=seed,
+            percentage=percentage,
+            maximum_rate=maximum_rate,
+        )
         return params
 
     def _select_units_extension_data(self, unit_ids):
@@ -181,7 +188,6 @@ class ComputeWaveforms(AnalyzerExtension):
         self.data.clear()
 
         recording = self.sorting_analyzer.recording
-        sorting = self.sorting_analyzer.sorting
 
         # retrieve spike vector and the sampling
         some_spikes = self.sorting_analyzer.get_extension("random_spikes").get_random_spikes()
@@ -252,8 +258,6 @@ class ComputeWaveforms(AnalyzerExtension):
         some_spikes = self.sorting_analyzer.get_extension("random_spikes").get_random_spikes()
 
         keep_unit_indices = self.sorting_analyzer.sorting.ids_to_indices(unit_ids)
-        spikes = self.sorting_analyzer.sorting.to_spike_vector()
-        # some_spikes = spikes[random_spikes_indices]
         keep_spike_mask = np.isin(some_spikes["unit_index"], keep_unit_indices)
 
         new_data = dict()
@@ -529,9 +533,9 @@ class ComputeTemplates(AnalyzerExtension):
         # spikes = self.sorting_analyzer.sorting.to_spike_vector()
         # some_spikes = spikes[self.sorting_analyzer.random_spikes_indices]
 
-        assert self.sorting_analyzer.has_extension(
-            "random_spikes"
-        ), "compute 'templates' requires the random_spikes extension. You can run sorting_analyzer.compute('random_spikes')"
+        assert self.sorting_analyzer.has_extension("random_spikes"), (
+            "compute 'templates' requires the random_spikes extension. You can run sorting_analyzer.compute('random_spikes')"
+        )
         some_spikes = self.sorting_analyzer.get_extension("random_spikes").get_random_spikes()
         for unit_index, unit_id in enumerate(unit_ids):
             spike_mask = some_spikes["unit_index"] == unit_index
@@ -1091,6 +1095,52 @@ class BaseMetricExtension(AnalyzerExtension):
                     computed_metric_names.append(m.metric_name)
             return computed_metric_names
 
+    def _remove_dependent_data(self, deleted_parents) -> bool:
+        """
+        Drop only the metrics depending on ``deleted_parents``.
+
+        Parameters
+        ----------
+        deleted_parents : set[str]
+            Names of the recomputed/deleted extensions.
+
+        Returns
+        -------
+        kept : bool
+            True if some metrics were kept, False if the extension must be deleted.
+        """
+        if deleted_parents.intersection(self.get_required_dependencies(**self.params)):
+            return False
+
+        dropped = [
+            metric_name
+            for metric_name in self.params["metric_names"]
+            if any(
+                name in deleted_parents
+                for dep in self.get_metric_by_name(metric_name).depend_on
+                for name in dep.split("|")
+            )
+        ]
+        kept = [m for m in self.params["metric_names"] if m not in dropped]
+        if len(kept) == 0:
+            return False
+        if len(dropped) == 0:
+            return True
+
+        self.params["metric_names"] = kept
+        self.params["metrics_to_compute"] = [m for m in self.params["metrics_to_compute"] if m not in dropped]
+        columns = [col for m in dropped for col in self.get_metric_by_name(m).metric_columns]
+        self.data["metrics"] = self.data["metrics"].drop(columns=columns, errors="ignore")
+        for m in dropped:
+            self.data.get("runtime_s", {}).pop(m, None)
+        if self.format != "memory" and not self.sorting_analyzer.is_read_only():
+            self.save()
+        warnings.warn(
+            f"Removed metrics {dropped} from {self.extension_name} because they depend on recomputed "
+            f"extensions. Recompute them with `compute('{self.extension_name}', metric_names={dropped})`."
+        )
+        return True
+
     @classmethod
     def get_metric_by_name(cls, metric_name):
         """
@@ -1228,6 +1278,10 @@ class BaseMetricExtension(AnalyzerExtension):
                 metric_name for metric_name in existing_metric_names if metric_name not in metrics_to_compute
             ]
             metric_names = metrics_to_compute + existing_metric_names_propagated
+            # earlier metrics that are not recomputed keep the parameters they were computed with
+            for metric_name in existing_metric_names_propagated:
+                if metric_name in extension.params["metric_params"]:
+                    metric_params[metric_name] = deepcopy(extension.params["metric_params"][metric_name])
 
         params = dict(
             metric_names=metric_names,
@@ -1359,7 +1413,6 @@ class BaseMetricExtension(AnalyzerExtension):
         # Check if we need to propagate any old metrics. If so, we'll do that.
         # Otherwise, we'll avoid attempting to load an empty metrics.
         if set(self.params["metrics_to_compute"]) != set(self.params["metric_names"]):
-
             extension = self.sorting_analyzer.get_extension(self.extension_name)
             if delete_existing_metrics is False and extension is not None and extension.data.get("metrics") is not None:
                 existing_metrics = extension.params["metric_names"]
@@ -1451,7 +1504,6 @@ class BaseMetricExtension(AnalyzerExtension):
         dict
             Dictionary containing the merged metrics DataFrame.
         """
-        import pandas as pd
 
         available_metric_names = self.get_available_metric_names()
         metric_names = [m for m in self.params["metric_names"] if m in available_metric_names]
@@ -1497,7 +1549,6 @@ class BaseMetricExtension(AnalyzerExtension):
         verbose : bool, default: False
             Whether to print verbose output.
         """
-        import pandas as pd
         from itertools import chain
 
         available_metric_names = [m.metric_name for m in self.metric_list]
@@ -1524,7 +1575,6 @@ class BaseMetricExtension(AnalyzerExtension):
         return new_data
 
     def set_data(self, ext_data_name, data):
-        import pandas as pd
 
         if ext_data_name == "metrics":
             metrics = self._cast_metrics(data)
@@ -1629,9 +1679,9 @@ class BaseSpikeVectorExtension(AnalyzerExtension):
             if return_data_name is None:
                 return_data_name = self.nodepipeline_variables[0]
             else:
-                assert (
-                    return_data_name in self.nodepipeline_variables
-                ), f"return_data_name {return_data_name} not in nodepipeline_variables {self.nodepipeline_variables}"
+                assert return_data_name in self.nodepipeline_variables, (
+                    f"return_data_name {return_data_name} not in nodepipeline_variables {self.nodepipeline_variables}"
+                )
 
         all_data = self.data[return_data_name]
         # data gathered directly into a zarr store (e.g. by the node pipeline) is kept as a
@@ -1799,12 +1849,10 @@ def _select_channels_sparse_data(old_sorting_analyzer, old_data, new_channel_ids
     new_data = np.zeros_like(old_data)
     max_num_active_channels = 0
     for data_index, (one_old_data, unit_index) in enumerate(zip(old_data, random_spikes["unit_index"])):
-
         unit_id = unit_ids[unit_index]
         channel_slice = unit_sparsity_slices[unit_id]
 
         if len(channel_slice) > 0:
-
             size_of_new_mask = len(channel_slice)
             new_data[data_index, :, :size_of_new_mask] = one_old_data[:, channel_slice]
 

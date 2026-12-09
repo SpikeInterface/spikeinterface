@@ -1,6 +1,6 @@
 from copy import deepcopy
 from typing import Literal
-import warnings
+import inspect
 from pathlib import Path
 import os
 import tqdm
@@ -122,6 +122,7 @@ def write_recording_to_zarr(
     dataset_timestamps_paths=None,
     extra_chunks=None,
     dtype=None,
+    buffer_megabytes=500,
     compressor_data=None,
     filters_data=None,
     compressor_times=None,
@@ -147,6 +148,8 @@ def write_recording_to_zarr(
         controlled by the job_kwargs. Useful to chunk by channel, with ``extra_chunks=(channel_chunk_size,)``.
     dtype : dtype, default: None
         Type of the saved data.
+    buffer_megabytes : int, default: 500
+        Buffer size in megabytes for writing data to zarr.
     compressor_data : zarr compressor or None, default: None
         Zarr compressor for data.
     filters_data : list, default: None
@@ -166,6 +169,7 @@ def write_recording_to_zarr(
         dataset_timestamps_paths=dataset_timestamps_paths,
         extra_chunks=extra_chunks,
         dtype=dtype,
+        buffer_megabytes=buffer_megabytes,
         compressor_data=compressor_data,
         filters_data=filters_data,
         compressor_times=compressor_times,
@@ -466,6 +470,13 @@ def get_closest_channels(recording, channel_ids=None, num_channels=None):
     return np.array(closest_channels_inds), np.array(dists)
 
 
+def _fill_random_slices_kwargs(recording, random_slices_kwargs):
+    """Return random_slices_kwargs with the defaults of get_random_sample_slices() filled in."""
+    arguments = inspect.signature(get_random_sample_slices).bind(recording, **random_slices_kwargs)
+    arguments.apply_defaults()
+    return {name: value for name, value in arguments.arguments.items() if name != "time_series"}
+
+
 def _noise_level_chunk(segment_index, start_frame, end_frame, worker_ctx):
     recording = worker_ctx["recording"]
 
@@ -505,7 +516,7 @@ def get_noise_levels(
     method: Literal["mad", "std", "rms"] = "mad",
     force_recompute: bool = False,
     random_slices_kwargs: dict = {},
-    **kwargs,
+    **job_kwargs,
 ) -> np.ndarray:
     """
     Estimate noise for each channel using MAD methods.
@@ -516,7 +527,10 @@ def get_noise_levels(
     Finally the average of all MAD/STD values is performed.
 
     The result is cached in a property of the recording, so that the next call on the same
-    recording will use the cached result unless `force_recompute=True`.
+    recording will use the cached result unless `force_recompute=True` or the call's
+    `random_slices_kwargs` differ from those that drew it. A call without a seed accepts
+    any seed. Noise levels set by hand count as drawn with the default `random_slices_kwargs`
+    and no seed.
 
     Parameters
     ----------
@@ -545,26 +559,22 @@ def get_noise_levels(
     else:
         key = f"noise_level_{method}_raw"
 
-    if key in recording.get_property_keys() and not force_recompute:
+    other_kwargs, job_kwargs = split_job_kwargs(job_kwargs)
+    if len(other_kwargs) > 0:
+        raise TypeError(
+            f"get_noise_levels() got unexpected keyword arguments {list(other_kwargs)}. Options for the random "
+            "slices go in `random_slices_kwargs`, e.g. `random_slices_kwargs=dict(num_chunks_per_segment=20, seed=0)`."
+        )
+
+    params = _fill_random_slices_kwargs(recording, random_slices_kwargs)
+    # noise levels without stored params (set by hand, or loaded from a folder) count as an unseeded default draw
+    cached_params = recording._noise_levels_params.get(key, _fill_random_slices_kwargs(recording, {}))
+    if params["seed"] is None:
+        cached_params = {**cached_params, "seed": None}  # a call without a seed accepts any seed
+
+    if key in recording.get_property_keys() and not force_recompute and cached_params == params:
         noise_levels = recording.get_property(key=key)
     else:
-        # This is to keep backward compatibility
-        # lets keep for a while and remove this maybe in 0.103.0
-        # chunk_size used to be in the signature and now is ambiguous
-        random_slices_kwargs_, job_kwargs = split_job_kwargs(kwargs)
-        if len(random_slices_kwargs_) > 0 or "chunk_size" in job_kwargs:
-            msg = (
-                "get_noise_levels(recording, num_chunks_per_segment=20) is deprecated\n"
-                "Now, you need to use get_noise_levels(recording, random_slices_kwargs=dict(num_chunks_per_segment=20, chunk_size=1000))\n"
-                "Please read get_random_sample_slices() documentation for more options."
-            )
-            # if the user use both the old and the new behavior then an error is raised
-            assert len(random_slices_kwargs) == 0, msg
-            warnings.warn(msg)
-            random_slices_kwargs = random_slices_kwargs_
-            if "chunk_size" in job_kwargs:
-                random_slices_kwargs["chunk_size"] = job_kwargs["chunk_size"]
-
         slices = get_random_sample_slices(recording, **random_slices_kwargs)
 
         noise_levels_chunks = []
@@ -591,6 +601,7 @@ def get_noise_levels(
 
         # set property
         recording.set_property(key, noise_levels)
+        recording._noise_levels_params[key] = params
 
     return noise_levels
 
@@ -834,6 +845,8 @@ def get_chunk_with_margin(
     add_reflect_padding=False,
     window_on_margin=False,
     dtype=None,
+    *,
+    copy=False,
 ):
     """
     Helper to get chunk with margin
@@ -843,6 +856,10 @@ def get_chunk_with_margin(
     of `add_zeros` or `add_reflect_padding` is True. In the first
     case zero padding is used, in the second case np.pad is called
     with mod="reflect".
+
+    With ``copy=True``, the returned chunk is a writable copy that does not
+    share memory with the segment, even when no padding or casting is needed.
+    With ``copy=False`` (the default), the chunk may be a view of parent data.
     """
 
     # wrapper to keep backward compatibility with the previous naming and signature
@@ -857,4 +874,5 @@ def get_chunk_with_margin(
         add_reflect_padding=add_reflect_padding,
         window_on_margin=window_on_margin,
         dtype=dtype,
+        copy=copy,
     )
