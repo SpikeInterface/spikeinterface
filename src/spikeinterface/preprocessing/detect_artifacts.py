@@ -1,3 +1,4 @@
+import warnings
 from typing import Literal
 
 import numpy as np
@@ -735,8 +736,8 @@ class DetectAndRemoveArtifactsRecording(SilencedPeriodsRecording):
             - "noise": The periods are filled with a gaussion noise that has the
                     same variance that the one in the recordings, on a per channel
                     basis
-            - "apodization": The periods zeroed, but are apodized with a cosine taper (using `apodization`)
-        apodization : int, default: 7
+            - "apodization": The periods zeroed, but are apodized with a cosine taper (using `apodization_samples`)
+        apodization_samples : int, default: 7
             The factor used for the cosine taper when mode is "apodization". Higher values create a wider taper.
         seed : int | None, default: None
             Random seed, if applicable. When ``method="envelope"``, used for chunk
@@ -745,6 +746,8 @@ class DetectAndRemoveArtifactsRecording(SilencedPeriodsRecording):
         artifact_periods : np.ndarray | None, default: None
             Optionally, pre-computed artifact periods can be passed directly to the constructor to skip the
             detection step. If ``None``, artifact periods are detected on the fly using the specified method
+        apodization : int | None, default: None
+            Deprecated, will be removed in version 0.108.0. Use `apodization_samples` instead.
     """
 
     def __init__(
@@ -756,10 +759,18 @@ class DetectAndRemoveArtifactsRecording(SilencedPeriodsRecording):
         job_kwargs: dict | None = None,
         mode: Literal["zeros", "noise", "apodization"] = "zeros",
         noise_levels_kwargs: dict | None = None,
-        apodization: int = 7,
+        apodization_samples: int = 7,
         seed: int | None = None,
         artifact_periods=None,
+        apodization: int | None = None,
     ) -> None:
+        if apodization is not None:
+            warnings.warn(
+                "`apodization` is deprecated and will be removed in 0.108.0. Use `apodization_samples` instead.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            apodization_samples = apodization
         seed = _ensure_seed(seed)
         if artifact_periods is not None:
             artifact_periods = artifact_periods
@@ -780,7 +791,7 @@ class DetectAndRemoveArtifactsRecording(SilencedPeriodsRecording):
             periods=artifact_periods,
             mode=mode,
             seed=seed,
-            apodization_samples=apodization,
+            apodization_samples=apodization_samples,
             **(noise_levels_kwargs or {}),
         )
 
@@ -794,8 +805,21 @@ class DetectAndRemoveArtifactsRecording(SilencedPeriodsRecording):
             noise_levels_kwargs=noise_levels_kwargs,
             seed=seed,
             artifact_periods=artifact_periods,
-            apodization=apodization,
+            apodization_samples=apodization_samples,
         )
+
+    @classmethod
+    def _handle_kwargs_backward_compatibility(cls, old_kwargs, full_dict):
+        """
+        Fix backward compatibility issues with `apodization` argument,
+        which is renamed to `apodization_samples`.
+        """
+        if "apodization" in old_kwargs:
+            new_kwargs = old_kwargs.copy()
+            new_kwargs["apodization_samples"] = new_kwargs.pop("apodization")
+        else:
+            new_kwargs = old_kwargs
+        return new_kwargs
 
 
 # function for API

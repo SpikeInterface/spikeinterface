@@ -73,7 +73,7 @@ class SpykingcircusSorter(BaseSorter):
 
     @staticmethod
     def get_sorter_version():
-        return version("circus")
+        return version("spyking-circus")
 
     @classmethod
     def _check_params(cls, recording, sorter_output_folder, params):

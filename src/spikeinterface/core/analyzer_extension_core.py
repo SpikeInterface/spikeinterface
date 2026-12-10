@@ -72,7 +72,14 @@ class ComputeRandomSpikes(AnalyzerExtension):
     def _set_params(
         self, method="uniform", max_spikes_per_unit=500, margin_size=None, seed=None, percentage=None, maximum_rate=None
     ):
-        params = dict(method=method, max_spikes_per_unit=max_spikes_per_unit, margin_size=margin_size, seed=seed)
+        params = dict(
+            method=method,
+            max_spikes_per_unit=max_spikes_per_unit,
+            margin_size=margin_size,
+            seed=seed,
+            percentage=percentage,
+            maximum_rate=maximum_rate,
+        )
         return params
 
     def _select_units_extension_data(self, unit_ids):
@@ -1271,6 +1278,10 @@ class BaseMetricExtension(AnalyzerExtension):
                 metric_name for metric_name in existing_metric_names if metric_name not in metrics_to_compute
             ]
             metric_names = metrics_to_compute + existing_metric_names_propagated
+            # earlier metrics that are not recomputed keep the parameters they were computed with
+            for metric_name in existing_metric_names_propagated:
+                if metric_name in extension.params["metric_params"]:
+                    metric_params[metric_name] = deepcopy(extension.params["metric_params"][metric_name])
 
         params = dict(
             metric_names=metric_names,

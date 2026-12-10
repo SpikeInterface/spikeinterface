@@ -1,5 +1,7 @@
 import os
 import platform
+import subprocess
+import sys
 import pytest
 from pathlib import Path
 import shutil
@@ -8,7 +10,7 @@ import json
 import numpy as np
 
 from spikeinterface import generate_ground_truth_recording, load
-from spikeinterface.sorters import run_sorter
+from spikeinterface.sorters import run_sorter, run_sorter_container
 
 ON_GITHUB = bool(os.getenv("GITHUB_ACTIONS"))
 
@@ -94,6 +96,40 @@ def test_run_sorter_dict(generate_recording, create_cache_folder):
     for key, sorting in loaded_sortings.items():
         assert np.all(sorting.unit_ids == dict_of_sortings[key].unit_ids)
         assert np.all(sorting.to_spike_vector() == dict_of_sortings[key].to_spike_vector())
+
+
+class _LocalContainerClient:
+    """Stand-in for `ContainerClient`: runs the in-container script with the local Python, without a container."""
+
+    def __init__(self, *args):
+        pass
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def run_command(self, command):
+        if command[-1].endswith("in_container_sorter_script.py"):
+            result = subprocess.run([sys.executable, command[-1]], capture_output=True, text=True)
+            return result.stdout + result.stderr
+        return ""
+
+
+def test_run_sorter_container_existing_folder(generate_recording, create_cache_folder, monkeypatch):
+    monkeypatch.setattr("spikeinterface.sorters.runsorter.ContainerClient", _LocalContainerClient)
+    # the in-container paths have no drive letter on Windows, so they must resolve on the drive of the cache folder
+    monkeypatch.chdir(create_cache_folder)
+    kwargs = dict(mode="docker", container_image="any", installation_mode="no-install", clusterer="kmeans")
+    folder = create_cache_folder / "sorting_container_existing_folder"
+
+    sorting = run_sorter_container("simple", generate_recording, folder=folder, **kwargs)
+    assert sorting.get_num_units() > 0
+
+    # as for a local run, an existing folder must raise instead of returning the previous sorting
+    with pytest.raises(ValueError, match="already exists"):
+        run_sorter_container("simple", generate_recording, folder=folder, remove_existing_folder=False, **kwargs)
 
 
 @pytest.mark.skipif(ON_GITHUB, reason="Docker tests don't run on github: test locally")

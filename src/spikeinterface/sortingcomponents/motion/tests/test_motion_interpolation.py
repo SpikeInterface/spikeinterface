@@ -4,7 +4,7 @@ import numpy as np
 import pickle
 
 from spikeinterface import NumpyRecording, load
-from spikeinterface.core import generate_ground_truth_recording
+from spikeinterface.core import generate_ground_truth_recording, generate_recording
 from spikeinterface.core.motion import Motion
 from spikeinterface.core.testing import check_recordings_equal
 from spikeinterface.sortingcomponents.motion.motion_interpolation import (
@@ -162,6 +162,22 @@ def test_interpolation_simple():
     assert np.all(traces_corrected[1::2, 1] == 1)
     assert np.all(traces_corrected[::2, 1] == 0)
     assert np.all(traces_corrected[:, 2:] == 0)
+
+
+def test_interpolation_time_bins_kept_when_rebuilt(tmp_path):
+    # the time bins given by the user must survive clone() and a json round trip
+    rec = generate_recording(num_channels=32, durations=[10.0], seed=0)
+    motion = Motion([np.linspace(0, 100, 5)[:, None]], [np.arange(5) * 2.0 + 1.0], np.array([100.0]))
+    for i, time_bins_kwargs in enumerate(
+        (
+            dict(interpolation_time_bin_size_s=0.1),
+            dict(interpolation_time_bin_edges_s=[np.array([0.0, 0.3, 4.0, 10.0])]),
+        )
+    ):
+        rec_corrected = interpolate_motion(rec, motion, border_mode="force_extrapolate", **time_bins_kwargs)
+        check_recordings_equal(rec_corrected, rec_corrected.clone())
+        rec_corrected.dump_to_json(tmp_path / f"rec_{i}.json")
+        check_recordings_equal(rec_corrected, load(tmp_path / f"rec_{i}.json"))
 
 
 def test_cross_band_interpolation():
