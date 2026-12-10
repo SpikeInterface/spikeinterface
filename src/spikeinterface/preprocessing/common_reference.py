@@ -9,7 +9,7 @@ from spikeinterface.core import get_closest_channels
 from spikeinterface.core.baserecording import BaseRecording
 
 from .filter import fix_dtype
-from ._row_median import row_median
+from spikeinterface.core.numerics import row_median
 
 NUM_SAMPLES_PER_BLOCK = 1024
 
