@@ -410,7 +410,7 @@ def _merge_branches_steps(branches_steps):
         return []
     first_branch_list = _make_preprocessing_list_from_steps(branches_steps[0])
     for branch_steps in branches_steps[1:]:
-        if not _are_equal(_make_preprocessing_list_from_steps(branch_steps), first_branch_list):
+        if not _are_preprocessing_lists_equal(_make_preprocessing_list_from_steps(branch_steps), first_branch_list):
             raise ValueError(
                 "The recordings of an aggregated recording have different preprocessing steps, "
                 "which cannot be represented by a single preprocessing list."
@@ -418,11 +418,12 @@ def _merge_branches_steps(branches_steps):
     return branches_steps[0]
 
 
-def _are_equal(a, b):
+def _are_preprocessing_lists_equal(a, b):
+    """Compare two preprocessing lists, recursing into their nested dicts, lists and arrays."""
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_are_equal(a[key], b[key]) for key in a)
+        return a.keys() == b.keys() and all(_are_preprocessing_lists_equal(a[key], b[key]) for key in a)
     if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
-        return len(a) == len(b) and all(_are_equal(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(_are_preprocessing_lists_equal(x, y) for x, y in zip(a, b))
     if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
         return np.array_equal(a, b)
     return bool(a == b)
