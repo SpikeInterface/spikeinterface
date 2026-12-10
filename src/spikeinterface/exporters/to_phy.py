@@ -122,6 +122,12 @@ def export_to_phy(
     if len(unit_ids) == 0:
         raise Exception("No non-empty units in the sorting result, can't save to Phy.")
 
+    # Phy clusters are the non-empty units only: unit_indices selects their per-unit data in the full
+    # sorting, and cluster_ids maps a unit index of the full sorting to its Phy cluster id
+    unit_indices = sorting.ids_to_indices(unit_ids)
+    cluster_ids = -np.ones(sorting.get_num_units(), dtype="int64")
+    cluster_ids[unit_indices] = np.arange(len(unit_ids))
+
     output_folder = Path(output_folder).resolve()
     if output_folder.is_dir():
         if remove_if_exists:
@@ -173,10 +179,10 @@ def export_to_phy(
         f.write(f"hp_filtered = {sorting_analyzer.is_filtered()}")
 
     # export spike_times/spike_templates/spike_clusters
-    # here spike_labels is a remapping to unit_index
+    # here spike_labels are the Phy cluster ids
     all_spikes_seg0 = sorting.to_spike_vector(concatenated=False)[0]
     spike_times = all_spikes_seg0["sample_index"]
-    spike_labels = all_spikes_seg0["unit_index"]
+    spike_labels = cluster_ids[all_spikes_seg0["unit_index"]]
     np.save(str(output_folder / "spike_times.npy"), spike_times[:, np.newaxis])
     np.save(str(output_folder / "spike_templates.npy"), spike_labels[:, np.newaxis])
     np.save(str(output_folder / "spike_clusters.npy"), spike_labels[:, np.newaxis])
@@ -200,6 +206,7 @@ def export_to_phy(
     if not sorting_analyzer.has_extension("template_similarity"):
         sorting_analyzer.compute("template_similarity")
     template_similarity = sorting_analyzer.get_extension("template_similarity").get_data()
+    template_similarity = template_similarity[np.ix_(unit_indices, unit_indices)]
 
     np.save(str(output_folder / "templates.npy"), templates)
     if save_sparse:
@@ -303,6 +310,8 @@ def export_to_phy(
     unit_groups = sorting.get_property("group")
     if unit_groups is None:
         unit_groups = np.zeros(len(unit_ids), dtype="int32")
+    else:
+        unit_groups = unit_groups[unit_indices]
     channel_group = pd.DataFrame({"cluster_id": [i for i in range(len(unit_ids))], "channel_group": unit_groups})
     channel_group.to_csv(output_folder / "cluster_channel_group.tsv", sep="\t", index=False)
 
@@ -312,21 +321,29 @@ def export_to_phy(
             # already computed by phy
             if column_name not in ["num_spikes", "firing_rate"]:
                 metric = pd.DataFrame(
-                    {"cluster_id": [i for i in range(len(unit_ids))], column_name: qm_data[column_name].values}
+                    {
+                        "cluster_id": [i for i in range(len(unit_ids))],
+                        column_name: qm_data[column_name].values[unit_indices],
+                    }
                 )
                 metric.to_csv(output_folder / f"cluster_{column_name}.tsv", sep="\t", index=False)
     if sorting_analyzer.has_extension("template_metrics") and add_template_metrics:
         tm_data = sorting_analyzer.get_extension("template_metrics").get_data()
         for column_name in tm_data.columns:
             metric = pd.DataFrame(
-                {"cluster_id": [i for i in range(len(unit_ids))], column_name: tm_data[column_name].values}
+                {
+                    "cluster_id": [i for i in range(len(unit_ids))],
+                    column_name: tm_data[column_name].values[unit_indices],
+                }
             )
             metric.to_csv(output_folder / f"cluster_{column_name}.tsv", sep="\t", index=False)
     if additional_properties is not None:
         for prop_name in additional_properties:
             prop_data = sorting.get_property(prop_name)
             if prop_data is not None:
-                prop = pd.DataFrame({"cluster_id": [i for i in range(len(unit_ids))], prop_name: prop_data})
+                prop = pd.DataFrame(
+                    {"cluster_id": [i for i in range(len(unit_ids))], prop_name: prop_data[unit_indices]}
+                )
                 prop.to_csv(output_folder / f"cluster_{prop_name}.tsv", sep="\t", index=False)
 
     if verbose:
