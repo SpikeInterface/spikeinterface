@@ -39,7 +39,8 @@ def design_fir_bandpass(freq_min, freq_max, fs, transition_low_hz=175.0, transit
     Returns
     -------
     taps : np.ndarray
-        Symmetric, odd-length float64 kernel, for ``fir_filter``.
+        Symmetric, odd-length float64 kernel, for ``filter(recording, coeff=(taps, [1.0]), filter_mode="ba",
+        direction="center")``.
     """
     import scipy.signal
 
@@ -94,7 +95,8 @@ def design_fir_highpass(freq_min, fs, transition_low_hz=175.0, stopband_db=45.0)
     Returns
     -------
     taps : np.ndarray
-        Symmetric, odd-length float64 kernel, for ``fir_filter``.
+        Symmetric, odd-length float64 kernel, for ``filter(recording, coeff=(taps, [1.0]), filter_mode="ba",
+        direction="center")``.
     """
     import scipy.signal
 

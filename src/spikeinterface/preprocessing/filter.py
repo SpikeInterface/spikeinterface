@@ -39,6 +39,7 @@ class FilterRecording(BasePreprocessor):
         For filter application:
             * scipy.signal.filtfilt or scipy.signal.sosfiltfilt when direction = "forward-backward"
             * scipy.signal.lfilter or scipy.signal.sosfilt when direction = "forward" or "backward"
+            * scipy.signal.oaconvolve when direction = "center"
 
     BandpassFilterRecording is built on top of it.
 
@@ -53,7 +54,7 @@ class FilterRecording(BasePreprocessor):
         Type of the filter
     margin_ms : float, default: None
         Margin in ms on border to avoid border effect.
-        Must be provided by sub-class.
+        Must be provided by sub-class, except with direction="center", where None uses half the kernel.
     coeff : array | None, default: None
         Filter coefficients in the filter_mode form.
     dtype : dtype or None, default: None
@@ -68,11 +69,13 @@ class FilterRecording(BasePreprocessor):
         - numerator/denominator : ("ba")
     ftype : str, default: "butter"
         Filter type for `scipy.signal.iirfilter` e.g. "butter", "cheby1".
-    direction : "forward" | "backward" | "forward-backward", default: "forward-backward"
+    direction : "forward" | "backward" | "forward-backward" | "center", default: "forward-backward"
         Direction of filtering:
         - "forward" - filter is applied to the timeseries in one direction, creating phase shifts
         - "backward" - the timeseries is reversed, the filter is applied and filtered timeseries reversed again. Creates phase shifts in the opposite direction to "forward"
         - "forward-backward" - Applies the filter in the forward and backward direction, resulting in zero-phase filtering. Note this doubles the effective filter order.
+        - "center" - Applies a symmetric, odd-length FIR filter (`filter_mode="ba"` with `a=[1]`) once, aligned on its
+          middle tap, resulting in zero-phase filtering with the designed response. Requires `coeff`.
 
     Returns
     -------
@@ -97,7 +100,17 @@ class FilterRecording(BasePreprocessor):
         from scipy.signal import iirfilter
 
         assert filter_mode in ("sos", "ba"), "'filter' mode must be 'sos' or 'ba'"
+        if direction not in ("forward", "backward", "forward-backward", "center"):
+            raise ValueError(
+                f"direction must be 'forward', 'backward', 'forward-backward' or 'center', got {direction!r}"
+            )
         fs = recording.get_sampling_frequency()
+        if direction == "center":
+            if coeff is None or filter_mode != "ba" or np.size(coeff[1]) != 1:
+                raise ValueError("direction='center' requires an FIR filter: coeff with filter_mode='ba' and a=[1]")
+            taps = np.asarray(coeff[0], dtype=float)
+            if taps.ndim != 1 or taps.size % 2 == 0 or not np.allclose(taps, taps[::-1]):
+                raise ValueError("direction='center' requires an odd-length, symmetric (linear-phase) FIR kernel")
         if coeff is None:
             assert btype in ("bandpass", "highpass"), "'bytpe' must be 'bandpass' or 'highpass'"
             # coefficient
@@ -109,7 +122,7 @@ class FilterRecording(BasePreprocessor):
             filter_coeff = coeff
             if not isinstance(coeff, list):
                 if filter_mode == "ba":
-                    coeff = [c.tolist() for c in coeff]
+                    coeff = [np.asarray(c).tolist() for c in coeff]
                 else:
                     coeff = coeff.tolist()
         dtype = fix_dtype(recording, dtype)
@@ -120,8 +133,13 @@ class FilterRecording(BasePreprocessor):
         if "offset_to_uV" in self.get_property_keys():
             self.set_channel_offsets(0)
 
-        assert margin_ms is not None, "margin_ms must be provided!"
-        margin = int(margin_ms * fs / 1000.0)
+        if direction == "center" and margin_ms is None:
+            margin = taps.size // 2
+        else:
+            assert margin_ms is not None, "margin_ms must be provided!"
+            margin = int(margin_ms * fs / 1000.0)
+        if direction == "center" and margin < taps.size // 2:
+            raise ValueError(f"margin_ms must cover half the kernel, {taps.size // 2} samples, got {margin}")
 
         global_job_kwargs_chunk_size = ensure_chunk_size(recording, **get_global_job_kwargs())
         if is_set_global_job_kwargs_set() and margin > MARGIN_TO_CHUNK_PERCENT_WARNING * global_job_kwargs_chunk_size:
@@ -193,7 +211,7 @@ class FilterRecordingSegment(BasePreprocessorSegment):
         if traces_dtype.kind == "u":
             traces_chunk = traces_chunk.astype("float32")
 
-        from scipy.signal import sosfiltfilt, filtfilt, sosfilt, lfilter
+        from scipy.signal import sosfiltfilt, filtfilt, sosfilt, lfilter, oaconvolve
 
         # Channels are filtered independently, so filtering in blocks gives the same result with a
         # much lower peak memory (scipy makes several float copies of its input)
@@ -205,7 +223,13 @@ class FilterRecordingSegment(BasePreprocessorSegment):
             channel_slice = slice(channel_index, channel_index + NUM_CHANNELS_PER_BLOCK)
             block = traces_chunk[:, channel_slice]
 
-            if self.direction == "forward-backward":
+            if self.direction == "center":
+                b, a = self.coeff
+                kernel = (np.asarray(b) / np.ravel(a)[0])[:, np.newaxis]
+                if block.dtype == np.float32:
+                    kernel = kernel.astype(np.float32)
+                filtered_block = oaconvolve(block, kernel, mode="same", axes=0)
+            elif self.direction == "forward-backward":
                 if self.filter_mode == "sos":
                     filtered_block = sosfiltfilt(self.coeff, block, axis=0)
                 elif self.filter_mode == "ba":
