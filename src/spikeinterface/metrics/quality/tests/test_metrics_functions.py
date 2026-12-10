@@ -761,6 +761,8 @@ def test_save_quality_metrics(small_sorting_analyzer, create_cache_folder):
     # computing snr must not reset the parameters isi_violation was computed with
     metric_params = folder_analyzer.get_extension("quality_metrics").params["metric_params"]
     assert metric_params["isi_violation"]["isi_threshold_ms"] == 3.0
+    assert isinstance(metric_params["sd_ratio"]["seed"], int)
+    assert isinstance(metric_params["nn_advanced"]["seed"], int)
 
     folder_analyzer.compute("quality_metrics", metric_names=["snr"], delete_existing_metrics=True)
 
@@ -849,6 +851,7 @@ def test_unit_id_order_independence(small_sorting_analyzer):
         "isi_violation": {"isi_threshold_ms": 10},
         "drift": {"interval_s": 1, "min_spikes_per_interval": 5},
         "sliding_rp_violation": {"max_ref_period_ms": 50, "bin_size_ms": 0.15},
+        "sd_ratio": {"seed": 1205},
     }
 
     quality_metrics_1 = compute_quality_metrics(
