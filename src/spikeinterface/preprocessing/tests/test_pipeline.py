@@ -1,7 +1,7 @@
 import pytest
 
 from spikeinterface.core.testing import check_recordings_equal
-from spikeinterface.core import create_sorting_analyzer
+from spikeinterface.core import create_sorting_analyzer, aggregate_channels
 from spikeinterface.generation import generate_recording, generate_ground_truth_recording
 from spikeinterface.preprocessing import (
     apply_preprocessing_pipeline,
@@ -10,6 +10,7 @@ from spikeinterface.preprocessing import (
     detect_and_remove_bad_channels,
     bandpass_filter,
     common_reference,
+    notch_filter,
 )
 from spikeinterface.preprocessing.pipeline import (
     pp_names_to_functions,
@@ -221,6 +222,46 @@ def test_loading_from_analyzer(create_cache_folder):
     pp_list_from_zarr = get_preprocessing_list_from_analyzer(analyzer_zarr_folder)
     pp_recording_from_zarr = apply_preprocessing_pipeline(recording, pp_list_from_zarr)
     check_recordings_equal(pp_recording, pp_recording_from_zarr)
+
+
+@pytest.mark.parametrize("dump_format", ["json", "pkl"])
+def test_loading_provenance_with_repeated_and_aggregated_steps(create_cache_folder, dump_format):
+    """
+    The steps read from a file keep their order when a preprocessor is used twice, and the steps applied
+    to each group of an aggregated recording are kept once. Different steps per group raise an error.
+    """
+    folder = create_cache_folder / f"pipeline_repeated_steps_{dump_format}"
+    rec = generate_recording(num_channels=4, durations=[1], seed=0).save(folder=folder / "rec")
+    rec.set_property("group", [0, 0, 1, 1])
+
+    def dump_and_load(recording, name):
+        dump_file = folder / f"{name}.{dump_format}"
+        if dump_format == "json":
+            recording.dump_to_json(dump_file)
+        else:
+            recording.dump_to_pickle(dump_file)
+        return get_preprocessing_list_from_file(dump_file)
+
+    repeated_rec = notch_filter(bandpass_filter(notch_filter(rec, freq=50.0)), freq=100.0)
+    pp_list = dump_and_load(repeated_rec, "repeated")
+    assert [(step["name"], step["params"].get("freq")) for step in pp_list] == [
+        ("notch_filter", 50.0),
+        ("bandpass_filter", None),
+        ("notch_filter", 100.0),
+    ]
+    check_recordings_equal(apply_preprocessing_pipeline(rec, pp_list), repeated_rec)
+
+    aggregated_rec = common_reference(
+        aggregate_channels({group: bandpass_filter(sub_rec) for group, sub_rec in rec.split_by("group").items()})
+    )
+    pp_list = dump_and_load(aggregated_rec, "aggregated")
+    assert [step["name"] for step in pp_list] == ["bandpass_filter", "common_reference"]
+    check_recordings_equal(apply_preprocessing_pipeline(rec, pp_list), aggregated_rec)
+
+    sub_recs = rec.split_by("group")
+    different_steps_rec = aggregate_channels([bandpass_filter(sub_recs[0]), notch_filter(sub_recs[1], freq=50.0)])
+    with pytest.raises(ValueError, match="different preprocessing steps"):
+        dump_and_load(different_steps_rec, "different_steps")
 
 
 def test_pipeline_recording_arg_substitution(create_cache_folder):
