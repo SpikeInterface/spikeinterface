@@ -343,6 +343,7 @@ def test_delete_on_recompute(create_cache_folder):
     sorting_analyzer.compute("noise_levels")
     assert sorting_analyzer.get_extension("quality_metrics") is None
 
+
 def test_propagate_metrics_with_missing_column(create_cache_folder):
     """Metrics saved by an older version may lack columns; propagating them must not raise a KeyError."""
     import spikeinterface.metrics  # noqa: F401 registers quality_metrics
@@ -372,7 +373,7 @@ def test_propagate_metrics_with_missing_column(create_cache_folder):
     assert "firing_rate" in metrics.columns
     assert not metrics["firing_rate"].isna().any()
 
-    
+
 def test_compute_several(create_cache_folder):
     cache_folder = create_cache_folder
     sorting_analyzer = get_sorting_analyzer(cache_folder, format="memory", sparse=False)
