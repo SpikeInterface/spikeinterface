@@ -11,7 +11,11 @@ from tqdm.auto import tqdm
 from spikeinterface.core.base import unit_period_dtype
 from spikeinterface.core.core_tools import materialize_array, slice_rows
 from spikeinterface.core.job_tools import fix_job_kwargs
-from spikeinterface.core.sorting_tools import cast_periods_to_unit_period_dtype, remap_unit_indices_in_vector
+from spikeinterface.core.sorting_tools import (
+    cast_periods_to_unit_period_dtype,
+    merge_overlapping_periods,
+    remap_unit_indices_in_vector,
+)
 from spikeinterface.core.sortinganalyzer import register_result_extension, AnalyzerExtension
 from spikeinterface.metrics.spiketrain import compute_firing_rates
 
@@ -63,7 +67,7 @@ class ComputeValidUnitPeriods(AnalyzerExtension):
     user_defined_periods : np.ndarray | None, default: None
         Periods of unit_period_dtype (segment_index, start_sample_index, end_sample_index, unit_index)
         or numpy array of shape (num_periods, 4) [segment_index, start_sample, end_sample, unit_index]
-        in samples, over which to compute the metric.
+        in samples, over which to compute the metric. Overlapping or abutting periods are merged.
     refractory_period_ms : float, default: 0.8
         Refractory period duration for violation detection (ms).
     censored_period_ms : float, default: 0.0
@@ -268,7 +272,7 @@ class ComputeValidUnitPeriods(AnalyzerExtension):
             # now merge with unsplit periods
             new_valid_periods = np.concatenate((new_valid_periods, valid_periods_merged), axis=0)
             # sort and merge
-            new_valid_periods = merge_overlapping_periods_across_units_and_segments(new_valid_periods)
+            new_valid_periods = merge_overlapping_periods(new_valid_periods)
             new_valid_periods, _ = self._sort_periods(new_valid_periods)
             new_extension_data["valid_unit_periods"] = new_valid_periods
 
@@ -340,7 +344,7 @@ class ComputeValidUnitPeriods(AnalyzerExtension):
             # now merge with unsplit periods
             new_valid_periods = np.concatenate((new_valid_periods, valid_periods_split), axis=0)
             # sort and merge
-            new_valid_periods = merge_overlapping_periods_across_units_and_segments(new_valid_periods)
+            new_valid_periods = merge_overlapping_periods(new_valid_periods)
             new_valid_periods, _ = self._sort_periods(new_valid_periods)
             new_extension_data["valid_unit_periods"] = new_valid_periods
 
@@ -426,7 +430,7 @@ class ComputeValidUnitPeriods(AnalyzerExtension):
 
             # Sort good periods on segment_index, unit_index, start_sample_index
             valid_unit_periods, _ = self._sort_periods(valid_unit_periods)
-            valid_unit_periods = merge_overlapping_periods_across_units_and_segments(valid_unit_periods)
+            valid_unit_periods = merge_overlapping_periods(valid_unit_periods)
 
             # Remove good periods that are too short
             minimum_valid_period_duration = self.params["minimum_valid_period_duration"]
@@ -631,90 +635,6 @@ def compute_subperiods(
             all_subperiods.append(periods_for_unit)
             all_subperiods_w_margins.append(periods_for_unit_w_margins)
     return np.concatenate(all_subperiods), np.concatenate(all_subperiods_w_margins)
-
-
-def merge_overlapping_periods_for_unit(subperiods):
-    """
-    Merges overlapping periods for a single unit and segment.
-
-    Parameters
-    ----------
-    subperiods : np.ndarray
-        Array of dtype unit_period_dtype containing periods to be merged.
-
-    Returns
-    -------
-    merged_periods : np.ndarray
-        Array of dtype unit_period_dtype containing merged periods.
-    """
-    segment_indices = np.unique(subperiods["segment_index"])
-    assert len(segment_indices) == 1, "Subperiods must belong to the same segment to be merged."
-    segment_index = segment_indices[0]
-    unit_indices = np.unique(subperiods["unit_index"])
-    assert len(unit_indices) == 1, "Subperiods must belong to the same unit to be merged."
-    unit_index = unit_indices[0]
-
-    # Sort subperiods by start time for interval merging
-    sort_idx = np.argsort(subperiods["start_sample_index"])
-    sorted_subperiods = subperiods[sort_idx]
-
-    # Merge overlapping/adjacent intervals
-    merged_starts = [sorted_subperiods[0]["start_sample_index"]]
-    merged_ends = [sorted_subperiods[0]["end_sample_index"]]
-
-    for i in range(1, len(sorted_subperiods)):
-        current_start = sorted_subperiods[i]["start_sample_index"]
-        current_end = sorted_subperiods[i]["end_sample_index"]
-
-        # Merge if overlapping or contiguous (end >= start)
-        if current_start <= merged_ends[-1]:
-            merged_ends[-1] = max(merged_ends[-1], current_end)
-        else:
-            merged_starts.append(current_start)
-            merged_ends.append(current_end)
-
-    # Construct output array
-    n_periods = len(merged_starts)
-    merged_periods = np.zeros(n_periods, dtype=unit_period_dtype)
-    merged_periods["segment_index"] = segment_index
-    merged_periods["start_sample_index"] = merged_starts
-    merged_periods["end_sample_index"] = merged_ends
-    merged_periods["unit_index"] = unit_index
-
-    return merged_periods
-
-
-def merge_overlapping_periods_across_units_and_segments(periods):
-    """
-    Merges overlapping periods across all units and segments.
-
-    Parameters
-    ----------
-    periods : np.ndarray
-        Array of dtype unit_period_dtype containing periods to be merged.
-
-    Returns
-    -------
-    merged_periods : np.ndarray
-        Array of dtype unit_period_dtype containing merged periods.
-    """
-    segments = np.unique(periods["segment_index"])
-    units = np.unique(periods["unit_index"])
-    merged_periods = []
-    for segment_index in segments:
-        periods_per_segment = periods[periods["segment_index"] == segment_index]
-        for unit_index in units:
-            masked_periods = periods_per_segment[(periods_per_segment["unit_index"] == unit_index)]
-            if len(masked_periods) == 0:
-                continue
-            _merged_periods = merge_overlapping_periods_for_unit(masked_periods)
-            merged_periods.append(_merged_periods)
-    if len(merged_periods) == 0:
-        merged_periods = np.array([], dtype=unit_period_dtype)
-    else:
-        merged_periods = np.concatenate(merged_periods, axis=0)
-
-    return merged_periods
 
 
 register_result_extension(ComputeValidUnitPeriods)
