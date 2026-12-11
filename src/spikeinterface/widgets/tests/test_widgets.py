@@ -3,6 +3,7 @@ import os
 import importlib.util
 
 import numpy as np
+import pytest
 
 if __name__ != "__main__":
     if importlib.util.find_spec("matplotlib") is not None:
@@ -754,6 +755,31 @@ class TestWidgets(unittest.TestCase):
             if backend not in self.skip_backends:
                 labels = np.random.choice(["noise", "mua", "good"], size=self.num_units)
                 sw.plot_bombcell_labels_upset(self.sorting_analyzer_dense, unit_labels=labels, backend=backend)
+
+
+def test_plot_potential_merges_unsorted_group():
+    # the ipywidgets backend needs the ipympl matplotlib backend
+    pytest.importorskip("ipympl")
+    import matplotlib
+    import matplotlib.pyplot as plt
+
+    recording, sorting = generate_ground_truth_recording(durations=[10.0], num_channels=4, num_units=5, seed=0)
+    analyzer = create_sorting_analyzer(sorting, recording, sparse=False, format="memory")
+    analyzer.compute(["random_spikes", "templates", "spike_amplitudes", "correlograms"])
+    ccgs, _ = analyzer.get_extension("correlograms").get_data()
+    unit_index = list(analyzer.unit_ids).index("3")
+
+    previous_backend = matplotlib.get_backend()
+    plt.switch_backend("module://ipympl.backend_nbagg")
+    try:
+        w = sw.plot_potential_merges(analyzer, [["3", "1"]], backend="ipywidgets", display=False)
+        # the first panel is titled "3" and must show the autocorrelogram of unit 3
+        assert w.axes_cc[0, 0].get_title() == "3"
+        drawn = [bar.get_height() for bar in w.axes_cc[0, 0].patches]
+        np.testing.assert_array_equal(drawn, ccgs[unit_index, unit_index])
+    finally:
+        plt.close("all")
+        plt.switch_backend(previous_backend)
 
 
 if __name__ == "__main__":
