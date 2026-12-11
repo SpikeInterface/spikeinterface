@@ -35,6 +35,13 @@ class DropPageCacheRecording(BasePreprocessor):
 
         self._kwargs = dict(recording=recording)
 
+    # This is still a binary-compatible recording and it should behave as such
+    def is_binary_compatible(self) -> bool:
+        return True
+
+    def get_binary_description(self):
+        return self._kwargs["recording"].get_binary_description()
+
 
 class DropPageCacheRecordingSegment(BasePreprocessorSegment):
     def __init__(self, parent_recording_segment, file_path):

@@ -19,5 +19,9 @@ def test_drop_page_cache(tmp_path):
             binary_recording.get_traces(segment_index=segment_index),
         )
 
+    # test it's binary
+    assert dropped_recording.is_binary_compatible()
+    assert dropped_recording.get_binary_description() == binary_recording.get_binary_description()
+
     with pytest.raises(AssertionError):
         drop_page_cache(recording)
