@@ -39,7 +39,7 @@ class FilterRecording(BasePreprocessor):
         For filter application:
             * scipy.signal.filtfilt or scipy.signal.sosfiltfilt when direction = "forward-backward"
             * scipy.signal.lfilter or scipy.signal.sosfilt when direction = "forward" or "backward"
-            * scipy.signal.oaconvolve when direction = "center"
+            * overlap-save FFT convolution (`spikeinterface.core.numerics.OverlapSaveConvolver`) when direction = "center"
 
     BandpassFilterRecording is built on top of it.
 
@@ -195,6 +195,11 @@ class FilterRecordingSegment(BasePreprocessorSegment):
         self.margin = margin
         self.add_reflect_padding = add_reflect_padding
         self.dtype = dtype
+        if direction == "center":
+            from spikeinterface.core.numerics import OverlapSaveConvolver
+
+            b, a = coeff
+            self._convolver = OverlapSaveConvolver(np.asarray(b) / np.ravel(a)[0])
 
     def get_traces(self, start_frame, end_frame, channel_indices):
         traces_chunk, left_margin, right_margin = get_chunk_with_margin(
@@ -211,7 +216,10 @@ class FilterRecordingSegment(BasePreprocessorSegment):
         if traces_dtype.kind == "u":
             traces_chunk = traces_chunk.astype("float32")
 
-        from scipy.signal import sosfiltfilt, filtfilt, sosfilt, lfilter, oaconvolve
+        if self.direction == "center":
+            return self._convolve_centered(traces_chunk, left_margin, right_margin)
+
+        from scipy.signal import sosfiltfilt, filtfilt, sosfilt, lfilter
 
         # Channels are filtered independently, so filtering in blocks gives the same result with a
         # much lower peak memory (scipy makes several float copies of its input)
@@ -223,13 +231,7 @@ class FilterRecordingSegment(BasePreprocessorSegment):
             channel_slice = slice(channel_index, channel_index + NUM_CHANNELS_PER_BLOCK)
             block = traces_chunk[:, channel_slice]
 
-            if self.direction == "center":
-                b, a = self.coeff
-                kernel = (np.asarray(b) / np.ravel(a)[0])[:, np.newaxis]
-                if block.dtype == np.float32:
-                    kernel = kernel.astype(np.float32)
-                filtered_block = oaconvolve(block, kernel, mode="same", axes=0)
-            elif self.direction == "forward-backward":
+            if self.direction == "forward-backward":
                 if self.filter_mode == "sos":
                     filtered_block = sosfiltfilt(self.coeff, block, axis=0)
                 elif self.filter_mode == "ba":
@@ -256,6 +258,20 @@ class FilterRecordingSegment(BasePreprocessorSegment):
             filtered_traces[:, channel_slice] = filtered_block
 
         return filtered_traces
+
+    def _convolve_centered(self, traces_chunk, left_margin, right_margin):
+        # Each output sample needs half_taps input samples on each side. Margins can be longer, which are cut, or
+        # shorter at the recording's edges, where the input is zero as in oaconvolve(mode="same").
+        half_taps = self._convolver.kernel.size // 2
+        num_samples = traces_chunk.shape[0] - left_margin - right_margin
+        start = max(0, left_margin - half_taps)
+        stop = traces_chunk.shape[0] - max(0, right_margin - half_taps)
+        traces_chunk = traces_chunk[start:stop]
+        pad = (max(0, half_taps - left_margin), max(0, half_taps - right_margin))
+        if pad != (0, 0):
+            traces_chunk = np.pad(traces_chunk, (pad, (0, 0)))
+        filtered_traces = np.empty((num_samples, traces_chunk.shape[1]), dtype=self.dtype)
+        return self._convolver(traces_chunk, filtered_traces)
 
 
 # FilterRecording arguments that configure only the IIR design; method="fir" would silently ignore them.
