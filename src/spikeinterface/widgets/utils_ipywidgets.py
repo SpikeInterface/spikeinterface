@@ -68,7 +68,11 @@ class TimeSlider(W.HBox):
         else:
             initial_time = start_frame / sampling_frequency + self.t_starts[self.segment_index]
         self.time_label = W.Text(
-            value=f"{initial_time}", description="", disabled=False, layout=W.Layout(width="2.5cm")
+            value=f"{initial_time}",
+            description="",
+            disabled=False,
+            continuous_update=False,
+            layout=W.Layout(width="2.5cm"),
         )
         self.time_label.observe(self.time_label_changed, names="value", type="change")
 
