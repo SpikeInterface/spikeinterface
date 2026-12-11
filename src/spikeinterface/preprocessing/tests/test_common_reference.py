@@ -323,5 +323,15 @@ def test_local_car_vs_cmr_performance():
     assert car_time < cmr_time
 
 
+@pytest.mark.parametrize("dtype", ["int16", "float32"])
+def test_common_reference_median_matches_np_median(dtype):
+    x = np.random.default_rng(0).normal(0, 20, (3000, 64)).astype(dtype)
+    recording = NumpyRecording(x, 30000.0)
+    expected = x - np.median(x, axis=1, keepdims=True)
+    if dtype == "int16":
+        expected = np.round(expected)
+    np.testing.assert_array_equal(common_reference(recording).get_traces(), expected.astype(dtype))
+
+
 if __name__ == "__main__":
     test_local_car_vs_cmr_performance()
