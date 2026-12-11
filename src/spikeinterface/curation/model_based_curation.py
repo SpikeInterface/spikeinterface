@@ -424,16 +424,12 @@ def _patch_skops_tree_construction():
     added `is_categorical_` to tree estimators, so models saved with older versions cannot be loaded by skops.
     While active, tree nodes in old format are converted on loading. Does nothing for older scikit-learn.
     """
+    import sklearn
     import skops.io._sklearn as skops_sklearn
     from sklearn.tree._tree import Tree
 
-    try:
-        Tree(1, np.array([1], dtype=np.intp), 1)
-        old_sklearn = True  # 3-argument constructor: nothing to patch
-    except TypeError:
-        old_sklearn = False
-    if old_sklearn:
-        yield
+    if parse(sklearn.__version__).release[:2] < (1, 10):
+        yield  # old format: nothing to patch
         return
 
     original_construct = skops_sklearn.TreeNode._construct
@@ -447,6 +443,7 @@ def _patch_skops_tree_construction():
             nodes = np.zeros(old_nodes.shape, dtype=Tree(*args).__getstate__()["nodes"].dtype)
             for name in old_nodes.dtype.names:
                 nodes[name] = old_nodes[name]
+            nodes["split_kind"][old_nodes["left_child"] == -1] = -1  # SPLIT_LEAF, as in sklearn>=1.10
             attrs = {**attrs, "nodes": nodes}
         tree = Tree(*args)
         tree.__setstate__(attrs)
