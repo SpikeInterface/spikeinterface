@@ -394,6 +394,13 @@ def run_sorter_container(
 
     SorterClass = sorter_dict[sorter_name]
     folder = Path(folder).absolute().resolve()
+    # check the output folder on the host, as `initialize_folder` does for a local run: otherwise the sorter
+    # fails inside the container and the result of a previous run in this folder would be returned
+    if folder.is_dir():
+        if remove_existing_folder:
+            shutil.rmtree(folder)
+        else:
+            raise ValueError(f"Folder {folder} already exists")
     parent_folder = folder.parent.absolute().resolve()
     parent_folder.mkdir(parents=True, exist_ok=True)
 
