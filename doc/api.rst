@@ -194,6 +194,7 @@ spikeinterface.preprocessing
     .. autofunction:: detect_saturation_periods
     .. autofunction:: detect_and_remove_artifacts
     .. autofunction:: directional_derivative
+    .. autofunction:: drop_page_cache
     .. autofunction:: filter
     .. autofunction:: gaussian_filter
     .. autofunction:: highpass_filter
