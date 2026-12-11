@@ -57,9 +57,6 @@ class UnitPresenceWidget(BaseWidget):
         from .utils_matplotlib import make_mpl_figure
 
         dp = to_attr(data_plot)
-        # backend_kwargs = self.update_backend_kwargs(**backend_kwargs)
-
-        # self.make_mpl_figure(**backend_kwargs)
         self.figure, self.axes, self.ax = make_mpl_figure(**backend_kwargs)
 
         sorting = dp.sorting
@@ -72,25 +69,36 @@ class UnitPresenceWidget(BaseWidget):
 
         if dp.time_range is not None:
             t0, t1 = dp.time_range
-            ind0 = int(t0 * fs)
-            ind1 = int(t1 * fs)
-            mask = (spikes["sample_index"] >= ind0) & (spikes["sample_index"] <= ind1)
+            start_sample = int(t0 * fs)
+            end_sample = int(t1 * fs)
+
+            mask = (spikes["sample_index"] >= start_sample) & (spikes["sample_index"] <= end_sample)
             spikes = spikes[mask]
-            duration = t1 - t0
+            offset = start_sample
+            duration_samples = end_sample - start_sample
         else:
-            last = spikes["sample_index"][-1]
-            duration = last / fs
+            offset = 0
 
         if spikes.size == 0:
             return
 
+        # Calculate bin width in samples once and reuse it
+        bin_size_samples = max(1, int(dp.bin_duration_s * fs))
+
+        if dp.time_range is None:
+            last_sample = spikes["sample_index"].max()
+            duration_samples = last_sample - offset
+
+        # Calculate number of bins using the same sample-based bin width
+        num_time_bins = duration_samples // bin_size_samples + 1
+
         num_units = len(unit_ids)
-        num_time_bins = int(duration / dp.bin_duration_s) + 1
-        map = np.zeros((num_units, num_time_bins))
+        spike_map = np.zeros((num_units, num_time_bins))
+
         ind0 = spikes["unit_index"]
-        offset = int(t0 * fs) if dp.time_range is not None else 0
-        ind1 = (spikes["sample_index"] - offset) // int(dp.bin_duration_s * fs)
-        map[ind0, ind1] += 1
+        ind1 = (spikes["sample_index"] - offset) // bin_size_samples
+
+        spike_map[ind0, ind1] += 1
 
         if dp.smooth_sigma is not None:
             from scipy.signal import oaconvolve
@@ -100,12 +108,29 @@ class UnitPresenceWidget(BaseWidget):
             smooth_kernel = np.exp(-(bins**2) / (2 * dp.smooth_sigma**2))
             smooth_kernel /= np.sum(smooth_kernel)
             smooth_kernel = smooth_kernel[np.newaxis, :]
-            map = oaconvolve(map, smooth_kernel, mode="same", axes=1)
 
-        extent = (dp.time_range[0], dp.time_range[1], len(unit_ids), 0) if dp.time_range is not None else None
+            spike_map = oaconvolve(spike_map, smooth_kernel, mode="same", axes=1)
+
+        if dp.time_range is not None:
+            extent = (t0, t1, len(unit_ids), 0)
+        else:
+            extent = (
+                0,
+                num_time_bins * bin_size_samples / fs,
+                len(unit_ids),
+                0,
+            )
+
         im = self.ax.imshow(
-            map, cmap="inferno", aspect="auto", interpolation="nearest", extent=extent, vmax=1.0, vmin=0.0
+            spike_map,
+            cmap="inferno",
+            aspect="auto",
+            interpolation="nearest",
+            extent=extent,
+            vmax=1.0,
+            vmin=0.0,
         )
+
         self.ax.set_xlabel("Time (s)")
         self.ax.set_ylabel("Units")
         self.ax.set_yticks(np.arange(len(unit_ids)) + 0.5)
