@@ -129,6 +129,9 @@ class DirectionalDerivativeRecordingSegment(BasePreprocessorSegment):
 
             derivative_traces[:, chans_in_column] = column_traces
 
+        if channel_indices is not None:
+            derivative_traces = derivative_traces[:, channel_indices]
+
         return derivative_traces
 
 
