@@ -234,3 +234,31 @@ def test_warning_for_model_saved_with_older_sklearn():
 
     with pytest.warns(UserWarning, match="scikit-learn 0.1.0"):
         _warn_if_model_saved_with_older_sklearn({"requirements": {"scikit-learn": "0.1.0"}})
+
+
+def test_patch_loaded_model_attributes_reaches_all_trees():
+    """Trees saved with scikit-learn < 1.10 have no `is_categorical_`: it must be added to every tree of the model,
+    including the 2D array of trees of GradientBoosting and a tree that is the model itself."""
+    from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import Pipeline
+    from sklearn.tree import DecisionTreeClassifier
+    from spikeinterface.curation.model_based_curation import _patch_loaded_model_attributes
+
+    rng = np.random.default_rng(0)
+    X = rng.random((60, 4))
+    y = (X[:, 0] > 0.5).astype(int)
+    for classifier in [GradientBoostingClassifier(n_estimators=5), RandomForestClassifier(n_estimators=5)]:
+        model = Pipeline([("imputer", SimpleImputer()), ("classifier", classifier)]).fit(X, y)
+        trees = list(np.ravel(model[-1].estimators_))
+        for tree in trees:
+            if hasattr(tree, "is_categorical_"):
+                del tree.is_categorical_
+        _patch_loaded_model_attributes(model)
+        assert all(hasattr(tree, "is_categorical_") for tree in trees)
+
+    tree = DecisionTreeClassifier().fit(X, y)
+    if hasattr(tree, "is_categorical_"):
+        del tree.is_categorical_
+    _patch_loaded_model_attributes(tree)
+    assert hasattr(tree, "is_categorical_")

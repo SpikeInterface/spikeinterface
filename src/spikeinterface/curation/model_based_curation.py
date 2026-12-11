@@ -475,23 +475,24 @@ def _patch_loaded_model_attributes(model):
     from sklearn.impute import SimpleImputer
     from sklearn.tree import BaseDecisionTree
 
-    steps_to_check = []
-    if hasattr(model, "steps"):
-        steps_to_check = [step for _, step in model.steps]
-    elif hasattr(model, "estimators_"):
-        steps_to_check = list(model.estimators_)
-
-    for step in steps_to_check:
-        if hasattr(step, "steps") or hasattr(step, "estimators_"):
+    if isinstance(model, BaseDecisionTree):
+        if not hasattr(model, "is_categorical_"):
+            model.is_categorical_ = None
+    elif isinstance(model, SimpleImputer):
+        if hasattr(model, "_fill_dtype") and not hasattr(model, "_fit_dtype"):
+            model._fit_dtype = model._fill_dtype
+        elif hasattr(model, "_fit_dtype") and not hasattr(model, "_fill_dtype"):
+            model._fill_dtype = model._fit_dtype
+    elif hasattr(model, "steps"):
+        for _, step in model.steps:
             _patch_loaded_model_attributes(step)
-        elif isinstance(step, BaseDecisionTree):
-            if not hasattr(step, "is_categorical_"):
-                step.is_categorical_ = None
-        elif isinstance(step, SimpleImputer):
-            if hasattr(step, "_fill_dtype") and not hasattr(step, "_fit_dtype"):
-                step._fit_dtype = step._fill_dtype
-            elif hasattr(step, "_fit_dtype") and not hasattr(step, "_fill_dtype"):
-                step._fill_dtype = step._fit_dtype
+    elif hasattr(model, "estimators_"):
+        estimators = model.estimators_
+        if isinstance(estimators, np.ndarray):
+            # GradientBoosting stores a 2D array of trees: ravel it so that each tree is visited, not the array rows
+            estimators = estimators.ravel()
+        for estimator in estimators:
+            _patch_loaded_model_attributes(estimator)
 
 
 def _load_skops_for_older_sklearn_versions(skops_file, trusted=None):
