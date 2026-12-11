@@ -3,7 +3,7 @@ import pytest
 import numpy as np
 from spikeinterface.core import generate_recording
 
-from spikeinterface.preprocessing import filter, bandpass_filter, notch_filter, causal_filter
+from spikeinterface.preprocessing import filter, bandpass_filter, highpass_filter, notch_filter, causal_filter
 
 
 class TestCausalFilter:
@@ -220,6 +220,52 @@ def test_filter_opencl():
     # plot_traces(rec_filtered, segment_index=0)
     # plot_traces(rec2_cached0, segment_index=0)
     # plt.show()
+
+
+FIR_CASES = {
+    "bandpass": (bandpass_filter, dict(freq_min=400.0, freq_max=5000.0, transition_high_hz=1000.0)),
+    "highpass": (highpass_filter, dict(freq_min=400.0)),
+}
+
+
+@pytest.mark.parametrize("case", FIR_CASES)
+def test_method_fir_equals_center_filter(case, tmp_path):
+    from spikeinterface import load
+    from spikeinterface.preprocessing import design_fir_bandpass, design_fir_highpass
+
+    filter_func, kwargs = FIR_CASES[case]
+    kwargs = dict(kwargs, transition_low_hz=300.0, stopband_db=60.0)
+    rec = generate_recording(num_channels=4, durations=[2.0], seed=0)
+    fs = rec.get_sampling_frequency()
+    if case == "bandpass":
+        taps = design_fir_bandpass(fs=fs, **kwargs)
+    else:
+        taps = design_fir_highpass(fs=fs, **kwargs)
+    wrapped = filter_func(rec, method="fir", **kwargs)
+    expected = filter(rec, coeff=(taps, [1.0]), filter_mode="ba", direction="center")
+    np.testing.assert_array_equal(wrapped.get_traces(), expected.get_traces())
+
+    wrapped.dump_to_json(tmp_path / "rec.json")
+    loaded = load(tmp_path / "rec.json")
+    assert loaded._kwargs["method"] == "fir" and "coeff" not in loaded._kwargs
+    np.testing.assert_array_equal(loaded.get_traces(), wrapped.get_traces())
+
+
+@pytest.mark.parametrize("case", FIR_CASES)
+def test_method_fir_errors(case):
+    filter_func, _ = FIR_CASES[case]
+    rec = generate_recording(num_channels=2, durations=[1.0], seed=0)
+    with pytest.raises(ValueError, match="method"):
+        filter_func(rec, method="fir_magnitude_matched")
+    iir_only = dict(filter_order=3, ftype="cheby1", filter_mode="ba", direction="forward", coeff=np.ones((1, 6)))
+    for name, value in iir_only.items():
+        with pytest.raises(ValueError, match=name):
+            filter_func(rec, method="fir", **{name: value})
+    with pytest.raises(ValueError, match="transition band"):
+        filter_func(rec, freq_min=80.0, method="fir")
+    # IIR arguments still work with the default method, and margin_ms is ignored with "fir"
+    filter_func(rec, filter_order=3)
+    filter_func(rec, method="fir", margin_ms=1.0)
 
 
 if __name__ == "__main__":

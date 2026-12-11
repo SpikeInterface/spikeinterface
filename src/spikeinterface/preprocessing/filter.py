@@ -39,6 +39,7 @@ class FilterRecording(BasePreprocessor):
         For filter application:
             * scipy.signal.filtfilt or scipy.signal.sosfiltfilt when direction = "forward-backward"
             * scipy.signal.lfilter or scipy.signal.sosfilt when direction = "forward" or "backward"
+            * scipy.signal.oaconvolve when direction = "center"
 
     BandpassFilterRecording is built on top of it.
 
@@ -53,7 +54,7 @@ class FilterRecording(BasePreprocessor):
         Type of the filter
     margin_ms : float, default: None
         Margin in ms on border to avoid border effect.
-        Must be provided by sub-class.
+        Must be provided by sub-class, except with direction="center", where None uses half the kernel.
     coeff : array | None, default: None
         Filter coefficients in the filter_mode form.
     dtype : dtype or None, default: None
@@ -68,11 +69,13 @@ class FilterRecording(BasePreprocessor):
         - numerator/denominator : ("ba")
     ftype : str, default: "butter"
         Filter type for `scipy.signal.iirfilter` e.g. "butter", "cheby1".
-    direction : "forward" | "backward" | "forward-backward", default: "forward-backward"
+    direction : "forward" | "backward" | "forward-backward" | "center", default: "forward-backward"
         Direction of filtering:
         - "forward" - filter is applied to the timeseries in one direction, creating phase shifts
         - "backward" - the timeseries is reversed, the filter is applied and filtered timeseries reversed again. Creates phase shifts in the opposite direction to "forward"
         - "forward-backward" - Applies the filter in the forward and backward direction, resulting in zero-phase filtering. Note this doubles the effective filter order.
+        - "center" - Applies a symmetric, odd-length FIR filter (`filter_mode="ba"` with `a=[1]`) once, aligned on its
+          middle tap, resulting in zero-phase filtering with the designed response. Requires `coeff`.
 
     Returns
     -------
@@ -97,7 +100,17 @@ class FilterRecording(BasePreprocessor):
         from scipy.signal import iirfilter
 
         assert filter_mode in ("sos", "ba"), "'filter' mode must be 'sos' or 'ba'"
+        if direction not in ("forward", "backward", "forward-backward", "center"):
+            raise ValueError(
+                f"direction must be 'forward', 'backward', 'forward-backward' or 'center', got {direction!r}"
+            )
         fs = recording.get_sampling_frequency()
+        if direction == "center":
+            if coeff is None or filter_mode != "ba" or np.size(coeff[1]) != 1:
+                raise ValueError("direction='center' requires an FIR filter: coeff with filter_mode='ba' and a=[1]")
+            taps = np.asarray(coeff[0], dtype=float)
+            if taps.ndim != 1 or taps.size % 2 == 0 or not np.allclose(taps, taps[::-1]):
+                raise ValueError("direction='center' requires an odd-length, symmetric (linear-phase) FIR kernel")
         if coeff is None:
             assert btype in ("bandpass", "highpass"), "'bytpe' must be 'bandpass' or 'highpass'"
             # coefficient
@@ -109,7 +122,7 @@ class FilterRecording(BasePreprocessor):
             filter_coeff = coeff
             if not isinstance(coeff, list):
                 if filter_mode == "ba":
-                    coeff = [c.tolist() for c in coeff]
+                    coeff = [np.asarray(c).tolist() for c in coeff]
                 else:
                     coeff = coeff.tolist()
         dtype = fix_dtype(recording, dtype)
@@ -120,8 +133,13 @@ class FilterRecording(BasePreprocessor):
         if "offset_to_uV" in self.get_property_keys():
             self.set_channel_offsets(0)
 
-        assert margin_ms is not None, "margin_ms must be provided!"
-        margin = int(margin_ms * fs / 1000.0)
+        if direction == "center" and margin_ms is None:
+            margin = taps.size // 2
+        else:
+            assert margin_ms is not None, "margin_ms must be provided!"
+            margin = int(margin_ms * fs / 1000.0)
+        if direction == "center" and margin < taps.size // 2:
+            raise ValueError(f"margin_ms must cover half the kernel, {taps.size // 2} samples, got {margin}")
 
         global_job_kwargs_chunk_size = ensure_chunk_size(recording, **get_global_job_kwargs())
         if is_set_global_job_kwargs_set() and margin > MARGIN_TO_CHUNK_PERCENT_WARNING * global_job_kwargs_chunk_size:
@@ -193,7 +211,7 @@ class FilterRecordingSegment(BasePreprocessorSegment):
         if traces_dtype.kind == "u":
             traces_chunk = traces_chunk.astype("float32")
 
-        from scipy.signal import sosfiltfilt, filtfilt, sosfilt, lfilter
+        from scipy.signal import sosfiltfilt, filtfilt, sosfilt, lfilter, oaconvolve
 
         # Channels are filtered independently, so filtering in blocks gives the same result with a
         # much lower peak memory (scipy makes several float copies of its input)
@@ -205,7 +223,13 @@ class FilterRecordingSegment(BasePreprocessorSegment):
             channel_slice = slice(channel_index, channel_index + NUM_CHANNELS_PER_BLOCK)
             block = traces_chunk[:, channel_slice]
 
-            if self.direction == "forward-backward":
+            if self.direction == "center":
+                b, a = self.coeff
+                kernel = (np.asarray(b) / np.ravel(a)[0])[:, np.newaxis]
+                if block.dtype == np.float32:
+                    kernel = kernel.astype(np.float32)
+                filtered_block = oaconvolve(block, kernel, mode="same", axes=0)
+            elif self.direction == "forward-backward":
                 if self.filter_mode == "sos":
                     filtered_block = sosfiltfilt(self.coeff, block, axis=0)
                 elif self.filter_mode == "ba":
@@ -234,6 +258,18 @@ class FilterRecordingSegment(BasePreprocessorSegment):
         return filtered_traces
 
 
+# FilterRecording arguments that configure only the IIR design; method="fir" would silently ignore them.
+_IIR_ONLY_DEFAULTS = dict(filter_order=5, ftype="butter", filter_mode="sos", coeff=None, direction="forward-backward")
+
+
+def _fir_filter_kwargs(filter_kwargs):
+    for name, default in _IIR_ONLY_DEFAULTS.items():
+        value = filter_kwargs.get(name, default)
+        if value is not default and (default is None or value != default):
+            raise ValueError(f"{name} applies to method='iir' only")
+    return {name: value for name, value in filter_kwargs.items() if name not in _IIR_ONLY_DEFAULTS}
+
+
 class BandpassFilterRecording(FilterRecording):
     """
     Bandpass filter of a recording
@@ -253,6 +289,16 @@ class BandpassFilterRecording(FilterRecording):
         The dtype of the returned traces. If None, the dtype of the parent recording is used
     ignore_low_freq_error : bool, default: False
         If True, does not raise an error if freq_min is too low for the sampling frequency.
+    method : "iir" | "fir", default: "iir"
+        "iir" designs a `ftype` filter with `scipy.signal.iirfilter` and applies it with `direction`. "fir" applies a
+        linear-phase Kaiser bandpass from ``design_fir_bandpass`` with ``direction="center"``: it is -6 dB at
+        `freq_min` and `freq_max` and at least `stopband_db` down beyond the transition bands. With "fir",
+        `margin_ms` is ignored, and `filter_order`, `ftype`, `filter_mode`, `coeff` and `direction` must be left at
+        their defaults.
+    transition_low_hz, transition_high_hz : float, default: 175.0, 2000.0
+        For `method="fir"`, the width of the transition band centered on each cutoff, in Hz.
+    stopband_db : float, default: 45.0
+        For `method="fir"`, the least attenuation in both stopbands, in dB.
     {}
 
     Returns
@@ -270,19 +316,40 @@ class BandpassFilterRecording(FilterRecording):
         dtype=None,
         ignore_low_freq_error=False,
         _skip_margin_warning_for_old_version=False,
+        method="iir",
+        transition_low_hz=175.0,
+        transition_high_hz=2000.0,
+        stopband_db=45.0,
         **filter_kwargs,
     ):
-        if margin_ms == "auto":
-            margin_ms = adjust_margin_ms_for_highpass(freq_min)
-        highpass_check(
-            freq_min,
-            margin_ms,
-            ignore_low_freq_error=ignore_low_freq_error,
-            skip_warning=_skip_margin_warning_for_old_version,
-        )
-        FilterRecording.__init__(
-            self, recording, band=[freq_min, freq_max], margin_ms=margin_ms, dtype=dtype, **filter_kwargs
-        )
+        if method not in ("iir", "fir"):
+            raise ValueError(f"method must be 'iir' or 'fir', got {method!r}")
+        if method == "fir":
+            from .filter_design import design_fir_bandpass
+
+            fs = recording.get_sampling_frequency()
+            taps = design_fir_bandpass(freq_min, freq_max, fs, transition_low_hz, transition_high_hz, stopband_db)
+            FilterRecording.__init__(
+                self,
+                recording,
+                coeff=(taps, [1.0]),
+                filter_mode="ba",
+                direction="center",
+                dtype=dtype,
+                **_fir_filter_kwargs(filter_kwargs),
+            )
+        else:
+            if margin_ms == "auto":
+                margin_ms = adjust_margin_ms_for_highpass(freq_min)
+            highpass_check(
+                freq_min,
+                margin_ms,
+                ignore_low_freq_error=ignore_low_freq_error,
+                skip_warning=_skip_margin_warning_for_old_version,
+            )
+            FilterRecording.__init__(
+                self, recording, band=[freq_min, freq_max], margin_ms=margin_ms, dtype=dtype, **filter_kwargs
+            )
         dtype = fix_dtype(recording, dtype)
         self._kwargs = dict(
             recording=recording,
@@ -291,6 +358,10 @@ class BandpassFilterRecording(FilterRecording):
             margin_ms=margin_ms,
             dtype=dtype.str,
             ignore_low_freq_error=ignore_low_freq_error,
+            method=method,
+            transition_low_hz=transition_low_hz,
+            transition_high_hz=transition_high_hz,
+            stopband_db=stopband_db,
         )
         self._kwargs.update(filter_kwargs)
 
@@ -324,6 +395,15 @@ class HighpassFilterRecording(FilterRecording):
         The dtype of the returned traces. If None, the dtype of the parent recording is used
     ignore_low_freq_error : bool, default: False
         If True, does not raise an error if freq_min is too low for the sampling frequency.
+    method : "iir" | "fir", default: "iir"
+        "iir" designs a `ftype` filter with `scipy.signal.iirfilter` and applies it with `direction`. "fir" applies a
+        linear-phase Kaiser highpass from ``design_fir_highpass`` with ``direction="center"``: it is -6 dB at
+        `freq_min` and at least `stopband_db` down below the transition band. With "fir", `margin_ms` is ignored, and
+        `filter_order`, `ftype`, `filter_mode`, `coeff` and `direction` must be left at their defaults.
+    transition_low_hz : float, default: 175.0
+        For `method="fir"`, the width of the transition band centered on `freq_min`, in Hz.
+    stopband_db : float, default: 45.0
+        For `method="fir"`, the least attenuation in the stopband, in dB.
     {}
 
     Returns
@@ -340,19 +420,38 @@ class HighpassFilterRecording(FilterRecording):
         dtype=None,
         ignore_low_freq_error=False,
         _skip_margin_warning_for_old_version=False,
+        method="iir",
+        transition_low_hz=175.0,
+        stopband_db=45.0,
         **filter_kwargs,
     ):
-        if margin_ms == "auto":
-            margin_ms = adjust_margin_ms_for_highpass(freq_min)
-        highpass_check(
-            freq_min,
-            margin_ms,
-            ignore_low_freq_error=ignore_low_freq_error,
-            skip_warning=_skip_margin_warning_for_old_version,
-        )
-        FilterRecording.__init__(
-            self, recording, band=freq_min, margin_ms=margin_ms, dtype=dtype, btype="highpass", **filter_kwargs
-        )
+        if method not in ("iir", "fir"):
+            raise ValueError(f"method must be 'iir' or 'fir', got {method!r}")
+        if method == "fir":
+            from .filter_design import design_fir_highpass
+
+            taps = design_fir_highpass(freq_min, recording.get_sampling_frequency(), transition_low_hz, stopband_db)
+            FilterRecording.__init__(
+                self,
+                recording,
+                coeff=(taps, [1.0]),
+                filter_mode="ba",
+                direction="center",
+                dtype=dtype,
+                **_fir_filter_kwargs(filter_kwargs),
+            )
+        else:
+            if margin_ms == "auto":
+                margin_ms = adjust_margin_ms_for_highpass(freq_min)
+            highpass_check(
+                freq_min,
+                margin_ms,
+                ignore_low_freq_error=ignore_low_freq_error,
+                skip_warning=_skip_margin_warning_for_old_version,
+            )
+            FilterRecording.__init__(
+                self, recording, band=freq_min, margin_ms=margin_ms, dtype=dtype, btype="highpass", **filter_kwargs
+            )
         dtype = fix_dtype(recording, dtype)
         self._kwargs = dict(
             recording=recording,
@@ -360,6 +459,9 @@ class HighpassFilterRecording(FilterRecording):
             margin_ms=margin_ms,
             dtype=dtype.str,
             ignore_low_freq_error=ignore_low_freq_error,
+            method=method,
+            transition_low_hz=transition_low_hz,
+            stopband_db=stopband_db,
         )
         self._kwargs.update(filter_kwargs)
 
