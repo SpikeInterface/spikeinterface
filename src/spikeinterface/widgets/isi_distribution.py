@@ -64,18 +64,42 @@ class ISIDistributionWidget(BaseWidget):
             ax = self.axes.flatten()[i]
 
             bins = np.arange(0, dp.window_ms, dp.bin_ms)
-            bin_counts = None
+            bin_counts = np.zeros(len(bins) - 1)
             for segment_index in range(num_segments):
                 times_ms = sorting.get_unit_spike_train(unit_id=unit_id, segment_index=segment_index) / fs * 1000.0
                 isi = np.diff(times_ms)
 
-                bin_counts_, bin_edges = np.histogram(isi, bins=bins, density=True)
-                if segment_index == 0:
-                    bin_counts = bin_counts_
-                else:
-                    bin_counts += bin_counts_
-                    # TODO handle density when several segments
+                # raw counts, so that segments are weighted by their number of ISIs
+                bin_counts_, _ = np.histogram(isi, bins=bins)
+                bin_counts += bin_counts_
 
-            ax.bar(x=bin_edges[:-1], height=bin_counts, width=dp.bin_ms, color="gray", align="edge")
+            # normalize once over all segments (area = 1, as density=True does for a single segment)
+            total = bin_counts.sum()
+            if total > 0:
+                bin_counts = bin_counts / (total * dp.bin_ms)
+
+            ax.bar(x=bins[:-1], height=bin_counts, width=dp.bin_ms, color="gray", align="edge")
 
             ax.set_ylabel(f"{unit_id}")
+
+    def test_plot_isi_distribution_multiple_segments():
+        """With several segments, counts are pooled and normalized once (area = 1)."""
+        from spikeinterface.core import NumpySorting
+
+        bin_ms = 1.0
+        rng = np.random.default_rng(0)
+        seg0 = np.cumsum(rng.integers(150, 600, 5000))  # 4999 ISIs of 5-20 ms
+        seg1 = np.cumsum(rng.integers(2100, 2700, 10))  # 9 ISIs of 70-90 ms
+
+        sorting = NumpySorting.from_unit_dict([{0: seg0}, {0: seg1}], sampling_frequency=30000.0)
+        w = plot_isi_distribution(sorting, window_ms=100.0, bin_ms=bin_ms)
+        heights = np.array([bar.get_height() for bar in w.axes.flatten()[0].patches])
+        assert heights.sum() * bin_ms == pytest.approx(1.0)
+        assert heights[70:90].sum() / heights.sum() == pytest.approx(9 / 5008)
+
+        # a segment with a single spike has no ISI and must not produce NaN
+        sorting = NumpySorting.from_unit_dict([{0: seg0}, {0: seg1[:1]}], sampling_frequency=30000.0)
+        w = plot_isi_distribution(sorting, window_ms=100.0, bin_ms=bin_ms)
+        heights = np.array([bar.get_height() for bar in w.axes.flatten()[0].patches])
+        assert np.all(np.isfinite(heights))
+        assert heights.sum() * bin_ms == pytest.approx(1.0)
