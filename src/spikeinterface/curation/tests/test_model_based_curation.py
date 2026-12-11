@@ -218,3 +218,19 @@ def test_exception_raised_when_metric_params_not_equal(sorting_analyzer_for_unit
     model, model_info = load_model(model_folder=trained_pipeline_path, trust_model=True)
     model_based_classification = ModelBasedClassification(sorting_analyzer_for_unitrefine_curation, model)
     model_based_classification._check_params_for_classification(enforce_metric_params=True, model_info=model_info)
+
+
+def test_load_model_saved_with_older_sklearn_and_predict():
+    """Models saved with scikit-learn < 1.10 must still load and predict with scikit-learn >= 1.10
+    (the `Tree` constructor and node layout changed)."""
+    model, model_info = load_model(repo_id="SpikeInterface/UnitRefine_sua_mua_classifier", trust_model=True)
+    n_features = model.n_features_in_
+    probabilities = model.predict_proba(np.random.default_rng(0).random((5, n_features)))
+    assert probabilities.shape == (5, 2)
+
+
+def test_warning_for_model_saved_with_older_sklearn():
+    from spikeinterface.curation.model_based_curation import _warn_if_model_saved_with_older_sklearn
+
+    with pytest.warns(UserWarning, match="scikit-learn 0.1.0"):
+        _warn_if_model_saved_with_older_sklearn({"requirements": {"scikit-learn": "0.1.0"}})
