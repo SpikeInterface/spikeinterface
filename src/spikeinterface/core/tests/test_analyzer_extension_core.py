@@ -344,6 +344,36 @@ def test_delete_on_recompute(create_cache_folder):
     assert sorting_analyzer.get_extension("quality_metrics") is None
 
 
+def test_propagate_metrics_with_missing_column(create_cache_folder):
+    """Metrics saved by an older version may lack columns; propagating them must not raise a KeyError."""
+    import spikeinterface.metrics  # noqa: F401 registers quality_metrics
+
+    cache_folder = create_cache_folder
+    sorting_analyzer = get_sorting_analyzer(cache_folder, format="memory", sparse=False)
+    sorting_analyzer.compute(
+        {
+            "random_spikes": {},
+            "templates": {},
+            "noise_levels": {},
+            "quality_metrics": {"metric_names": ["snr", "firing_rate"]},
+        }
+    )
+
+    # simulate a table saved by an older version of spikeinterface that lacks the "snr" column
+    qm = sorting_analyzer.get_extension("quality_metrics")
+    qm.data["metrics"] = qm.data["metrics"].drop(columns=["snr"])
+
+    # computing another metric propagates "snr" from the old table: it must warn, not raise a KeyError
+    with pytest.warns(UserWarning, match="older version"):
+        sorting_analyzer.compute("quality_metrics", metric_names=["firing_rate"])
+
+    metrics = sorting_analyzer.get_extension("quality_metrics").get_data()
+    assert "snr" in metrics.columns
+    assert metrics["snr"].isna().all()
+    assert "firing_rate" in metrics.columns
+    assert not metrics["firing_rate"].isna().any()
+
+
 def test_compute_several(create_cache_folder):
     cache_folder = create_cache_folder
     sorting_analyzer = get_sorting_analyzer(cache_folder, format="memory", sparse=False)
