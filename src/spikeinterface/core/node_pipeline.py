@@ -776,6 +776,9 @@ def _init_peak_pipeline(time_series, nodes, skip_after_n_peaks_per_worker):
     worker_ctx["max_margin"] = max(node.get_margin() for node in nodes)
     worker_ctx["skip_after_n_peaks_per_worker"] = skip_after_n_peaks_per_worker
     worker_ctx["num_peaks"] = 0
+    # e.g. a sorting with no units
+    spike_retrievers = find_parents_of_type(nodes, SpikeRetriever)
+    worker_ctx["no_spikes"] = len(spike_retrievers) > 0 and all(r.spike_vector.size == 0 for r in spike_retrievers)
     return worker_ctx
 
 
@@ -796,6 +799,10 @@ def _compute_peak_pipeline_chunk(segment_index, start_frame, end_frame, worker_c
     if len(peak_slice_by_retriever) > 0:
         # in this case the retrievers could have no peaks, so we test if any spikes are in the chunk
         load_trace_and_compute = any(i0 < i1 for i0, i1 in peak_slice_by_retriever.values())
+        if worker_ctx["no_spikes"] and segment_index == 0 and start_frame == 0:
+            # an empty sorting would skip every chunk and the extension data would never be created,
+            # the first chunk is enough to get the empty arrays
+            load_trace_and_compute = True
     else:
         # PeakDetector always need traces
         load_trace_and_compute = True
