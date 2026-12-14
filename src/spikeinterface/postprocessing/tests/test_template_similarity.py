@@ -198,9 +198,18 @@ def test_equal_results_numba_same_array_sparse():
 def test_slay_autoencoder_similarity(tmp_path):
     pytest.importorskip("torch")
     pytest.importorskip("slay")
-    from spikeinterface.core import generate_ground_truth_recording, create_sorting_analyzer, load_sorting_analyzer
+    from spikeinterface.core import (
+        generate_ground_truth_recording,
+        create_sorting_analyzer,
+        load_sorting_analyzer,
+        NumpySorting,
+    )
 
     recording, sorting = generate_ground_truth_recording(durations=[20.0], num_channels=16, num_units=5, seed=0)
+    # a unit with a single spike cannot be used for slay's stratified training split, but must still be embedded
+    spike_trains = {unit_id: sorting.get_unit_spike_train(unit_id) for unit_id in sorting.unit_ids}
+    spike_trains["single"] = spike_trains[sorting.unit_ids[-1]][:1]
+    sorting = NumpySorting.from_unit_dict(spike_trains, sorting.sampling_frequency)
     analyzer = create_sorting_analyzer(
         sorting,
         recording,
@@ -216,10 +225,11 @@ def test_slay_autoencoder_similarity(tmp_path):
     assert similarity.shape == (n, n)
     assert np.all(np.isfinite(similarity))
     np.testing.assert_allclose(similarity, similarity.T, atol=1e-6)
+    np.testing.assert_array_equal(np.diag(similarity), 1)
     model_state = ext.data["autoencoder_state"]
 
     # merge reuses the trained autoencoder and keeps similarities of untouched units
-    i, j = np.unravel_index(np.argmax(similarity), similarity.shape)
+    i, j = np.unravel_index(np.argmax(np.triu(similarity, 1)), similarity.shape)
     unit_ids = analyzer.unit_ids
     merged = analyzer.merge_units([[unit_ids[i], unit_ids[j]]], format="memory")
     merged_ext = merged.get_extension("template_similarity")

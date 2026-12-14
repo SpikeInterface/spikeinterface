@@ -1,4 +1,6 @@
+import contextlib
 import io
+import os
 import numpy as np
 from itertools import chain
 import importlib.util
@@ -306,32 +308,50 @@ def compute_slay_autoencoder_similarity(
     num_samples_before, num_samples_after, num_samples, num_channels = compute_snippet_size(
         sorting_analyzer, autoencoder_params
     )
-    model = slay.AE(num_chan=num_channels, num_samples=num_samples).to(device)
-    spikes, labels = slay.extract_spike_snippets(
-        sorting_analyzer, num_samples_before, num_samples_after, num_samples, num_channels
-    )
+    # slay prints progress bars and losses (tqdm) regardless of its verbose flags
+    quiet = contextlib.ExitStack()
+    if not verbose:
+        devnull = quiet.enter_context(open(os.devnull, "w"))
+        quiet.enter_context(contextlib.redirect_stdout(devnull))
+        quiet.enter_context(contextlib.redirect_stderr(devnull))
+    with quiet:
+        model = slay.AE(num_chan=num_channels, num_samples=num_samples).to(device)
+        spikes, labels = slay.extract_spike_snippets(
+            sorting_analyzer, num_samples_before, num_samples_after, num_samples, num_channels
+        )
 
-    if model_state is None:
-        if seed is not None:
-            torch.manual_seed(seed)
-        model, _ = slay.train_autoencoder(spikes, labels, model, num_epochs=num_epochs, verbose=verbose)
-        buffer = io.BytesIO()
-        torch.save(model.state_dict(), buffer)
-        model_state = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
-    else:
-        state_dict = torch.load(io.BytesIO(model_state.tobytes()), map_location=device, weights_only=True)
-        model.load_state_dict(state_dict)
+        if model_state is None:
+            if seed is not None:
+                torch.manual_seed(seed)
+            # slay's stratified train/test split needs >= 2 spikes per unit: train without the others (still embedded below)
+            unit_inds, counts = np.unique(labels, return_counts=True)
+            train_inds = np.flatnonzero(np.isin(labels, unit_inds[counts >= 2]))
+            model, _ = slay.train_autoencoder(
+                spikes[torch.as_tensor(train_inds, device=spikes.device)],
+                labels[train_inds],
+                model,
+                num_epochs=num_epochs,
+                verbose=verbose,
+            )
+            buffer = io.BytesIO()
+            torch.save(model.state_dict(), buffer)
+            model_state = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
+        else:
+            state_dict = torch.load(io.BytesIO(model_state.tobytes()), map_location=device, weights_only=True)
+            model.load_state_dict(state_dict)
 
-    model.eval()
-    # centroids on all spikes (not only slay's 80% training split), so that merges/splits match the initial run.
-    # spike_dataset must be given: slay's fallback when it is None is broken
-    spike_dataset = slay.SpikeDataset(spikes, labels)
-    similarity = slay.compute_autoencoder_similarity(
-        sorting_analyzer, model, {"num_channels": num_channels}, spike_dataset
-    )
+        model.eval()
+        # centroids on all spikes (not only slay's 80% training split), so that merges/splits match the initial run.
+        # spike_dataset must be given: slay's fallback when it is None is broken
+        spike_dataset = slay.SpikeDataset(spikes, labels)
+        similarity = slay.compute_autoencoder_similarity(
+            sorting_analyzer, model, {"num_channels": num_channels}, spike_dataset
+        )
     # slay only zeroes [i, j] (not [j, i]) for pairs with zero amplitude on the peak channels: keep the upper triangle
     similarity = np.triu(similarity, 1)
     similarity = similarity + similarity.T
+    # slay zeroes the diagonal; set self-similarity to 1 like the other methods
+    np.fill_diagonal(similarity, 1)
     return similarity.astype("float32"), model_state
 
 
