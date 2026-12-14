@@ -24,7 +24,7 @@ instead, it directly compares counts in the low‐amplitude bins to counts in hi
     - Compute
 
     .. math::
-        L_{\mathrm{bins}} = \bigl\{i : \text{upper_edge}_i \le \text{amp}_{low}\bigr\}, \quad
+        L_{\mathrm{bins}} = \bigl\{i : \text{upper edge}_i \le \text{amp}_{low}\bigr\}, \quad
         \mu_{\mathrm{low}} = \frac{1}{|L_{\mathrm{bins}}|}\sum_{i\in L_{\mathrm{bins}}} n_i.
 
 3. **Identify the “high” region**
@@ -34,7 +34,7 @@ instead, it directly compares counts in the low‐amplitude bins to counts in hi
    - Compute
 
     .. math::
-        H_{\mathrm{bins}} &= \bigl\{i : \text{lower_edge}_i \ge \text{amp}_{high}\bigr\}, \\
+        H_{\mathrm{bins}} &= \bigl\{i : \text{lower edge}_i \ge \text{amp}_{high}\bigr\}, \\
         \mu_{\mathrm{high}} &= \frac{1}{|H_{\mathrm{bins}}|}\sum_{i\in H_{\mathrm{bins}}} n_i, \quad
         \sigma_{\mathrm{high}} = \sqrt{\frac{1}{|H_{\mathrm{bins}}|-1}\sum_{i\in H_{\mathrm{bins}}}\bigl(n_i-\mu_{\mathrm{high}} \bigr)^2}.
 
