@@ -16,6 +16,59 @@ from spikeinterface.core import get_random_data_chunks, compute_sparsity, load
 from spikeinterface.metrics.spiketrain.metrics import compute_num_spikes, compute_firing_rates
 
 
+class _PCADataPerUnit:
+    """
+    The PC projections that the PC metrics compare, built for one unit at a time.
+
+    Indexing by unit id gives `(pcs_flat, labels)` for the sampled spikes of the unit and of its neighbors (units whose
+    main channel is in the unit's sparsity, or all units on a dense analyzer), on the unit's channels, with zeros where
+    a neighbor has no projections. On a dense analyzer all units share the same arrays, so they must not be modified.
+    """
+
+    def __init__(self, sorting_analyzer):
+        self.sorting_analyzer = sorting_analyzer
+        self.projections = sorting_analyzer.get_extension("principal_components").get_data()
+        if not isinstance(self.projections, np.ndarray):
+            # load a zarr array into memory once, since reading it unit by unit fetches every chunk again for each unit
+            self.projections = self.projections[:]
+        spike_unit_indices = sorting_analyzer.get_extension("random_spikes").get_random_spikes()["unit_index"]
+        self.unit_ids = sorting_analyzer.unit_ids
+        self.labels = self.unit_ids[spike_unit_indices]
+        self.sparse = sorting_analyzer.is_sparse()
+        if self.sparse:
+            self.main_channels = sorting_analyzer.get_main_channels(outputs="id", with_dict=True)
+            # each unit's rows, in the order they were sampled
+            order = np.argsort(spike_unit_indices, kind="stable")
+            counts = np.bincount(spike_unit_indices, minlength=len(self.unit_ids))
+            self.rows = dict(zip(self.unit_ids, np.split(order, np.cumsum(counts)[:-1])))
+        else:
+            self.dense_data = (self.projections.reshape(len(self.projections), -1), self.labels)
+
+    def __getitem__(self, unit_id):
+        if not self.sparse:
+            return self.dense_data
+
+        sparsity = self.sorting_analyzer.sparsity
+        channel_ids = sparsity.unit_id_to_channel_ids[unit_id]
+        channel_indices = self.sorting_analyzer.channel_ids_to_indices(channel_ids)
+        neighbor_unit_ids = [u for u in self.unit_ids if self.main_channels[u] in channel_ids]
+        # back in sampled order, which nearest_neighbors_metrics relies on when it subsamples
+        rows = np.sort(np.concatenate([np.zeros(0, dtype=int)] + [self.rows[u] for u in neighbor_unit_ids]))
+
+        components = np.arange(self.projections.shape[1])
+        pcs = np.zeros((rows.size, components.size, channel_indices.size), dtype=self.projections.dtype)
+        for u in neighbor_unit_ids:
+            # a neighbor's projections are stored for its own channels only, in the first slots of each spike
+            _, on_unit, on_neighbor = np.intersect1d(
+                channel_indices, sparsity.unit_id_to_channel_indices[u], return_indices=True
+            )
+            spikes = np.searchsorted(rows, self.rows[u])
+            pcs[np.ix_(spikes, components, on_unit)] = self.projections[np.ix_(self.rows[u], components, on_neighbor)]
+
+        # explicit width: reshape can't infer -1 when there are no spikes
+        return pcs.reshape(rows.size, components.size * channel_indices.size), self.labels[rows]
+
+
 def _mahalanobis_metrics_function(sorting_analyzer, unit_ids, tmp_data, **metric_params):
     mahalanobis_result = namedtuple("MahalanobisResult", ["isolation_distance", "l_ratio"])
 
@@ -26,8 +79,7 @@ def _mahalanobis_metrics_function(sorting_analyzer, unit_ids, tmp_data, **metric
     l_ratio_dict = {}
 
     for unit_id in unit_ids:
-        pcs_flat = pca_data_per_unit[unit_id]["pcs_flat"]
-        labels = pca_data_per_unit[unit_id]["labels"]
+        pcs_flat, labels = pca_data_per_unit[unit_id]
 
         try:
             isolation_distance, l_ratio = mahalanobis_metrics(pcs_flat, labels, unit_id)
@@ -66,8 +118,7 @@ def _d_prime_metric_function(sorting_analyzer, unit_ids, tmp_data, **metric_para
             d_prime_dict[unit_id] = np.nan
             continue
 
-        pcs_flat = pca_data_per_unit[unit_id]["pcs_flat"]
-        labels = pca_data_per_unit[unit_id]["labels"]
+        pcs_flat, labels = pca_data_per_unit[unit_id]
 
         try:
             d_prime = d_prime_metric(pcs_flat, labels, unit_id)
@@ -111,8 +162,7 @@ def _nearest_neighbor_metric_function(sorting_analyzer, unit_ids, tmp_data, **me
     nn_miss_rate_dict = {}
 
     for unit_id in unit_ids:
-        pcs_flat = pca_data_per_unit[unit_id]["pcs_flat"]
-        labels = pca_data_per_unit[unit_id]["labels"]
+        pcs_flat, labels = pca_data_per_unit[unit_id]
 
         try:
             nn_hit_rate, nn_miss_rate = nearest_neighbors_metrics(pcs_flat, labels, unit_id, **metric_params)
@@ -313,8 +363,7 @@ def _silhouette_metric_function(sorting_analyzer, unit_ids, tmp_data, **metric_p
     method = metric_params.get("method", "simplified")
 
     for unit_id in unit_ids:
-        pcs_flat = pca_data_per_unit[unit_id]["pcs_flat"]
-        labels = pca_data_per_unit[unit_id]["labels"]
+        pcs_flat, labels = pca_data_per_unit[unit_id]
 
         try:
             if method == "simplified":
