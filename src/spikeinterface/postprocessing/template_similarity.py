@@ -37,12 +37,7 @@ class ComputeTemplateSimilarity(AnalyzerExtension):
         In case of cosine it is:
         - similarity = 1 - sum(T_1.T_2)/(norm(T_1)norm(T_2)).
         In case of "slay_autoencoder", an autoencoder is trained on the spike waveforms and the similarity is
-        computed from the distance between unit centroids in the latent space, scaled by the units' spreads
-        and penalized by mismatched amplitude decay across channels, as in SLAy [Koukuntla]_.
-        It requires the `slay` and `torch` packages, a sparse analyzer with at least `num_channels` channels
-        per unit (e.g. sparsity with `method="closest_channels"`) and the "waveforms" extension.
-        `max_lag_ms` and `support` are ignored. The trained autoencoder is stored and reused when units are
-        merged or split. Results are stochastic unless `seed` is set in `method_kwargs`.
+        computed from the distance between unit centroids in the latent space, as in SLAy [Koukuntla]_.
     max_lag_ms : float, default: 0
         If specified, the best distance for all given lag within max_lag_ms is kept, for every template
     support : "dense" | "union" | "intersection", default: "union"
@@ -59,6 +54,13 @@ class ComputeTemplateSimilarity(AnalyzerExtension):
     -------
     similarity: np.array
         The similarity matrix
+
+    Notes
+    -----
+    The `slay_autoencoder` method requires the `slay` and `torch` packages, a sparse analyzer with at least
+    `num_channels` channels per unit (e.g. sparsity with `method="closest_channels"`) and the "waveforms" extension.
+    `max_lag_ms` and `support` are ignored. The trained autoencoder is stored and reused when units are
+    merged or split. Results are stochastic unless `seed` is set in `method_kwargs`.
     """
 
     extension_name = "template_similarity"
