@@ -406,9 +406,10 @@ def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
     Parameters
     ----------
     all_pcs : 2d array
-        The PCs for all spikes, organized as [num_spikes, PCs].
+        The PCs of this unit's spikes and of the units it is compared with, organized as [num_spikes, PCs].
+        Usually a sample of each unit's spikes rather than all of them.
     all_labels : 1d array
-        The cluster labels for all spikes. Must have length of number of spikes.
+        The cluster labels for the spikes in `all_pcs`.
     this_unit_id : int
         The ID for the unit to calculate these metrics for.
 
@@ -466,9 +467,10 @@ def d_prime_metric(all_pcs, all_labels, this_unit_id) -> float:
     Parameters
     ----------
     all_pcs : 2d array
-        The PCs for all spikes, organized as [num_spikes, PCs].
+        The PCs of this unit's spikes and of the units it is compared with, organized as [num_spikes, PCs].
+        Usually a sample of each unit's spikes rather than all of them.
     all_labels : 1d array
-        The cluster labels for all spikes. Must have length of number of spikes.
+        The cluster labels for the spikes in `all_pcs`.
     this_unit_id : int
         The ID for the unit to calculate these metrics for.
 
@@ -508,9 +510,10 @@ def nearest_neighbors_metrics(all_pcs, all_labels, this_unit_id, max_spikes, n_n
     Parameters
     ----------
     all_pcs : 2d array
-        The PCs for all spikes, organized as [num_spikes, PCs].
+        The PCs of this unit's spikes and of the units it is compared with, organized as [num_spikes, PCs].
+        Usually a sample of each unit's spikes rather than all of them.
     all_labels : 1d array
-        The cluster labels for all spikes. Must have length of number of spikes.
+        The cluster labels for the spikes in `all_pcs`.
     this_unit_id : int
         The ID for the unit to calculate these metrics for.
     max_spikes : int
@@ -980,9 +983,10 @@ def simplified_silhouette_score(all_pcs, all_labels, this_unit_id):
     Parameters
     ----------
     all_pcs : 2d array
-        The PCs for all spikes, organized as [num_spikes, PCs].
+        The PCs of this unit's spikes and of the units it is compared with, organized as [num_spikes, PCs].
+        Usually a sample of each unit's spikes rather than all of them.
     all_labels : 1d array
-        The cluster labels for all spikes. Must have length of number of spikes.
+        The cluster labels for the spikes in `all_pcs`.
     this_unit_id : int
         The ID for the unit to calculate this metric for.
 
@@ -1031,9 +1035,10 @@ def silhouette_score(all_pcs, all_labels, this_unit_id):
     Parameters
     ----------
     all_pcs : 2d array
-        The PCs for all spikes, organized as [num_spikes, PCs].
+        The PCs of this unit's spikes and of the units it is compared with, organized as [num_spikes, PCs].
+        Usually a sample of each unit's spikes rather than all of them.
     all_labels : 1d array
-        The cluster labels for all spikes. Must have length of number of spikes.
+        The cluster labels for the spikes in `all_pcs`.
     this_unit_id : int
         The ID for the unit to calculate this metric for.
 
