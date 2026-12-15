@@ -6,6 +6,9 @@ import pytest
 
 from spikeinterface.core.numerics import OverlapSaveConvolver
 
+# The core tests run without scipy, which the convolver needs.
+pytest.importorskip("scipy")
+
 
 @pytest.mark.parametrize("dtype", ["float32", "float64", "int16"])
 @pytest.mark.parametrize("num_samples, num_taps", [(40, 31), (3000, 31), (30000, 503)])
