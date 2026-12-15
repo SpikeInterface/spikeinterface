@@ -142,8 +142,37 @@ class TestTemplateMetrics(AnalyzerExtensionCommonTestSuite):
         [
             dict(),
             dict(upsampling_factor=2),
-            dict(include_multi_channel_metrics=True),
+            dict(metric_names=["half_width", "exp_decay"]),
         ],
     )
     def test_extension(self, params):
         self.run_extension_tests(ComputeTemplateMetrics, params)
+
+
+def test_explicit_metric_names_respected_with_many_channels():
+    from spikeinterface.core import create_sorting_analyzer, generate_ground_truth_recording
+
+    recording, sorting = generate_ground_truth_recording(durations=[2.0], num_channels=64, num_units=2, seed=0)
+    analyzer = create_sorting_analyzer(sorting, recording, sparse=False)
+    analyzer.compute(["random_spikes", "templates"])
+
+    requested = ["half_width"]
+    analyzer.compute("template_metrics", metric_names=requested)
+    assert requested == ["half_width"]
+
+    tm_extension = analyzer.get_extension("template_metrics")
+    assert tm_extension.params["metric_names"] == ["half_width"]
+    tm_data = tm_extension.get_data()
+    assert list(tm_data.columns) == ComputeTemplateMetrics.get_metric_columns(["half_width"])
+
+    analyzer.compute("template_metrics", delete_existing_metrics=True)
+    tm_all_ext = analyzer.get_extension("template_metrics")
+    assert "exp_decay" in tm_all_ext.params["metric_names"]
+    assert "spread" in tm_all_ext.params["metric_names"]
+
+
+def test_include_multi_channel_metrics_deprecation_warning(small_sorting_analyzer):
+    with pytest.warns(DeprecationWarning, match="include_multi_channel_metrics"):
+        small_sorting_analyzer.compute(
+            "template_metrics", include_multi_channel_metrics=True, delete_existing_metrics=True
+        )
