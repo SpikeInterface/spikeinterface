@@ -116,8 +116,9 @@ class PotentialMergesWidget(BaseWidget):
             immediate_plot=False,
         )
 
-        options = ["-".join([str(u) for u in m]) for m in data_plot["potential_merges"]]
-        value = options[0]
+        # keep each merge group as the option value: unit ids can contain "-" (e.g. after a "join" merge)
+        options = [("-".join([str(u) for u in m]), tuple(m)) for m in data_plot["potential_merges"]]
+        value = options[0][1]
         self.unit_selector_label = W.Label(value="Potential merges:")
         self.unit_selector = W.Dropdown(options=options, value=value, layout=W.Layout(width="80%"))
         self.previous_num_merges = len(data_plot["potential_merges"][0])
@@ -197,16 +198,9 @@ class PotentialMergesWidget(BaseWidget):
 
     def _update_plot(self, change=None):
 
-        merge_units = self.unit_selector.value
+        plot_unit_ids = list(self.unit_selector.value)
         sorting_analyzer = self.data_plot["sorting_analyzer"]
         channel_locations = sorting_analyzer.get_channel_locations()
-        unit_ids = sorting_analyzer.unit_ids
-
-        # unroll the merges
-        unit_ids_str = [str(u) for u in unit_ids]
-        plot_unit_ids = []
-        for m in merge_units.split("-"):
-            plot_unit_ids.append(unit_ids[unit_ids_str.index(m)])
         self._update_gs(plot_unit_ids)
 
         backend_kwargs_mpl = default_backend_kwargs["matplotlib"].copy()
@@ -234,7 +228,9 @@ class PotentialMergesWidget(BaseWidget):
         self.w_templates._plot_probe(self.ax_probe, channel_locations, plot_unit_ids)
         crosscorrelograms_data_plot = self.w_crosscorrelograms.data_plot.copy()
         crosscorrelograms_data_plot["unit_ids"] = plot_unit_ids
-        merge_unit_indices = np.flatnonzero(np.isin(self.data_plot["unique_merge_units"], plot_unit_ids))
+        # the correlograms follow the order of unique_merge_units: select them in the order of the merge group
+        unique_merge_units = list(self.data_plot["unique_merge_units"])
+        merge_unit_indices = [unique_merge_units.index(u) for u in plot_unit_ids]
         updated_correlograms = crosscorrelograms_data_plot["correlograms"]
         updated_correlograms = updated_correlograms[merge_unit_indices][:, merge_unit_indices]
         crosscorrelograms_data_plot["correlograms"] = updated_correlograms

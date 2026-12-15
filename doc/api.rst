@@ -194,6 +194,7 @@ spikeinterface.preprocessing
     .. autofunction:: detect_saturation_periods
     .. autofunction:: detect_and_remove_artifacts
     .. autofunction:: directional_derivative
+    .. autofunction:: drop_page_cache
     .. autofunction:: filter
     .. autofunction:: gaussian_filter
     .. autofunction:: highpass_filter
@@ -440,7 +441,7 @@ Drift
     .. autofunction:: generate_displacement_vector
     .. autofunction:: make_one_displacement_vector
     .. autofunction:: make_linear_displacement
-    .. autofunction:: move_dense_templates
+    .. autofunction:: move_all_dense_templates_by_displacement
     .. autofunction:: interpolate_templates
     .. autoclass:: DriftingTemplates
     .. autoclass:: InjectDriftingTemplatesRecording
@@ -455,7 +456,6 @@ Hybrid
     .. autofunction:: estimate_templates_from_recording
     .. autofunction:: select_templates
     .. autofunction:: scale_template_to_range
-    .. autofunction:: relocate_templates
     .. autofunction:: fetch_template_object_from_database
     .. autofunction:: fetch_templates_database_info
     .. autofunction:: list_available_datasets_in_template_database

@@ -78,7 +78,7 @@ class CortiQRecordingExtractor(BinaryRecordingExtractor):
         )
 
         if stream_name == "data":
-            probe = get_cortiq_probe(metadata.get("probe_type", ""))
+            probe = get_cortiq_probe(metadata)
             if probe is not None:
                 self.set_probe(probe)
 
@@ -96,33 +96,67 @@ read_cortiq = define_function_from_class(source_class=CortiQRecordingExtractor, 
 ##############################################
 
 
-def get_cortiq_probe(probe_type: str):
+def get_cortiq_probe(metadata: dict):
     """
-    Get the probe of a CortiQ recording from the probeinterface library.
+    Get the probe of a CortiQ recording.
+
+    The probe is loaded from the probeinterface library. If the model is not in the library,
+    it is built from the electrode positions in the metadata.
 
     Parameters
     ----------
-    probe_type : str
-        The "probe_type" metadata field, e.g. "M0004".
+    metadata : dict
+        The recording metadata, as returned by `parse_cortiq_metadata()`.
 
     Returns
     -------
     probe : Probe | None
-        The probe, or None if it could not be found in the library.
+        The probe, or None if it is neither in the library nor in the metadata.
     """
     from probeinterface import get_probe
 
-    match = re.match(r"\s*(M\d{4})", str(probe_type).upper())
-    probe_name = match.group(1) if match else str(probe_type).strip()
+    probe_type = metadata.get("probe_type", "")
+    match = re.match(r"\s*(M\d{4})", probe_type.upper())
+    probe_name = match.group(1) if match else probe_type.strip()
     try:
         probe = get_probe(manufacturer="corticale", probe_name=probe_name)
     except Exception:
+        probe = _probe_from_metadata(metadata, probe_name)
+        if probe is None:
+            warnings.warn(
+                f"Could not load probe '{probe_name}' from the probeinterface library or from the metadata. "
+                "Probe needs to be linked manually with recording.set_probe()"
+            )
+            return None
         warnings.warn(
-            f"Could not load probe '{probe_name}' from the probeinterface library. "
-            "Probe needs to be linked manually with recording.set_probe()"
+            f"Probe '{probe_name}' not found in the probeinterface library: "
+            "it is built from the electrode positions in the metadata."
         )
-        return None
     probe.set_device_channel_indices(np.arange(probe.get_contact_count()))
+    return probe
+
+
+def _probe_from_metadata(metadata: dict, probe_name: str):
+    from probeinterface import Probe
+
+    # e.g. "(1:0.0)(2:27.0)(3:0.30)": (electrode number:x.y), in um
+    electrodes = re.findall(r"\((\d+):(-?\d+)\.(-?\d+)\)", metadata.get("electrodes_position", ""))
+    num_electrodes = int(metadata.get("electrodes_number", 0))
+    if num_electrodes == 0 or len(electrodes) != num_electrodes:
+        return None
+    electrodes = sorted((int(number), float(x), float(y)) for number, x, y in electrodes)
+    positions = [[x, y] for _, x, y in electrodes]
+
+    # electrodes are numbered shank by shank
+    num_shanks = int(metadata.get("shanks_number", 1))
+    shank_ids = None
+    if num_shanks > 1:
+        shank_ids = [str(i * num_shanks // num_electrodes) for i in range(num_electrodes)]
+
+    probe = Probe(ndim=2, si_units="um", model_name=probe_name, manufacturer="corticale")
+    # SiNAPS electrodes are 15 um squares
+    probe.set_contacts(positions=positions, shapes="square", shape_params={"width": 15}, shank_ids=shank_ids)
+    probe.set_contact_ids([str(i) for i in range(num_electrodes)])
     return probe
 
 

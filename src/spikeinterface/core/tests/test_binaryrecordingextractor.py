@@ -124,6 +124,30 @@ def test_sequential_reading_of_small_traces(folder_with_binary_files):
     assert np.allclose(small_traces, expected_traces)
 
 
+def test_partial_reading_with_time_axis_1(tmp_path):
+    # With time_axis=1 the file is channel-major, so a time window is not contiguous on disk
+    num_samples, num_channels = 100, 3
+    traces = np.arange(num_samples * num_channels, dtype="int16").reshape(num_samples, num_channels)
+    file_path = tmp_path / "channel_major.raw"
+    file_offset = 8
+    file_path.write_bytes(bytes(file_offset) + np.ascontiguousarray(traces.T).tobytes())
+
+    recording = BinaryRecordingExtractor(
+        file_paths=file_path,
+        sampling_frequency=10_000.0,
+        num_channels=num_channels,
+        dtype="int16",
+        time_axis=1,
+        file_offset=file_offset,
+    )
+
+    assert np.array_equal(recording.get_traces(start_frame=20, end_frame=40), traces[20:40])
+    channel_ids = recording.channel_ids[[2, 0]]
+    assert np.array_equal(
+        recording.get_traces(start_frame=20, end_frame=40, channel_ids=channel_ids), traces[20:40, [2, 0]]
+    )
+
+
 def test_num_chan_backward_compatibility_within_same_version(tmp_path):
     # A dict written by the same major.minor can still carry a kwarg that the current
     # constructor no longer accepts, so the repair hook must run whatever version it records.
