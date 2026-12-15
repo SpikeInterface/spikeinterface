@@ -16,7 +16,7 @@ class UnitPresenceWidget(BaseWidget):
         The segment index. If None, uses first segment.
     time_range : list or None, default: None
         List with start time and end time
-    bin_duration_s : float, default: 0.5
+    bin_duration_s : float, default: 0.05
         Bin size (in seconds) for the heat map time axis
     smooth_sigma : float, default: 4.5
         Sigma for the Gaussian kernel (in number of bins)
