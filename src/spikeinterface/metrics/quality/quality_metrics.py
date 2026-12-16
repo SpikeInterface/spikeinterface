@@ -9,7 +9,7 @@ from spikeinterface.core.analyzer_extension_core import BaseMetricExtension
 from spikeinterface.core.sorting_tools import cast_periods_to_unit_period_dtype
 
 from .misc_metrics import misc_metrics_list
-from .pca_metrics import pca_metrics_list, _PCADataPerUnit
+from .pca_metrics import pca_metrics_list, _PCAUnitAndNeighbors
 
 
 class ComputeQualityMetrics(BaseMetricExtension):
@@ -203,9 +203,10 @@ class ComputeQualityMetrics(BaseMetricExtension):
             tmp_data["n_spikes_all_units"] = compute_num_spikes(sorting_analyzer, unit_ids=context_unit_ids)
             tmp_data["fr_all_units"] = compute_firing_rates(sorting_analyzer, unit_ids=context_unit_ids)
 
-        # Per-unit PCA data, built for one unit at a time. Unit-level PCA metrics require neighboring units as
-        # comparison data, even when only a subset of metric rows is being recomputed after a merge or split.
-        tmp_data["pca_data_per_unit"] = _PCADataPerUnit(sorting_analyzer)
+        # PCA data of each unit and its neighbors, built for one unit at a time. Unit-level PCA metrics require
+        # neighboring units as comparison data, even when only a subset of metric rows is being recomputed after a merge
+        # or split.
+        tmp_data["pca_unit_and_neighbors"] = _PCAUnitAndNeighbors(sorting_analyzer)
 
         return tmp_data
 

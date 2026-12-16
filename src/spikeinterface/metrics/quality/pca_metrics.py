@@ -1,28 +1,30 @@
 """Cluster quality metrics computed from principal components."""
 
-import warnings
-from collections import namedtuple
-from pathlib import Path
-import numpy as np
+import multiprocessing as mp
 
 # Parallel processing
 import platform
-import multiprocessing as mp
+import warnings
+from collections import namedtuple
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
+import numpy as np
 
+from spikeinterface.core import compute_sparsity, get_random_data_chunks, load
 from spikeinterface.core.analyzer_extension_core import BaseMetric
-from spikeinterface.core import get_random_data_chunks, compute_sparsity, load
-from spikeinterface.metrics.spiketrain.metrics import compute_num_spikes, compute_firing_rates
+from spikeinterface.metrics.spiketrain.metrics import compute_firing_rates, compute_num_spikes
 
 
-class _PCADataPerUnit:
+class _PCAUnitAndNeighbors:
     """
     The PC projections that the PC metrics compare, built for one unit at a time.
 
     Indexing by unit id gives `(pcs_flat, labels)` for the sampled spikes of the unit and of its neighbors (units whose
-    main channel is in the unit's sparsity, or all units on a dense analyzer), on the unit's channels, with zeros where
-    a neighbor has no projections. On a dense analyzer all units share the same arrays, so they must not be modified.
+    main channel is in the unit's sparsity, or all units on a dense analyzer), on the unit's channels. A neighbor's
+    projections are stored only for its own channels, and are set to zero on any of the unit's channels outside them.
+    On a dense analyzer all units share the same arrays, so they must not be modified: writing into them would change
+    them for every unit.
     """
 
     def __init__(self, sorting_analyzer):
@@ -73,13 +75,13 @@ def _mahalanobis_metrics_function(sorting_analyzer, unit_ids, tmp_data, **metric
     mahalanobis_result = namedtuple("MahalanobisResult", ["isolation_distance", "l_ratio"])
 
     # Use pre-computed PCA data
-    pca_data_per_unit = tmp_data["pca_data_per_unit"]
+    pca_unit_and_neighbors = tmp_data["pca_unit_and_neighbors"]
 
     isolation_distance_dict = {}
     l_ratio_dict = {}
 
     for unit_id in unit_ids:
-        pcs_flat, labels = pca_data_per_unit[unit_id]
+        pcs_flat, labels = pca_unit_and_neighbors[unit_id]
 
         try:
             isolation_distance, l_ratio = mahalanobis_metrics(pcs_flat, labels, unit_id)
@@ -109,7 +111,7 @@ class Mahalanobis(BaseMetric):
 
 def _d_prime_metric_function(sorting_analyzer, unit_ids, tmp_data, **metric_params):
     # Use pre-computed PCA data
-    pca_data_per_unit = tmp_data["pca_data_per_unit"]
+    pca_unit_and_neighbors = tmp_data["pca_unit_and_neighbors"]
 
     d_prime_dict = {}
 
@@ -118,7 +120,7 @@ def _d_prime_metric_function(sorting_analyzer, unit_ids, tmp_data, **metric_para
             d_prime_dict[unit_id] = np.nan
             continue
 
-        pcs_flat, labels = pca_data_per_unit[unit_id]
+        pcs_flat, labels = pca_unit_and_neighbors[unit_id]
 
         try:
             d_prime = d_prime_metric(pcs_flat, labels, unit_id)
@@ -156,13 +158,13 @@ def _nearest_neighbor_metric_function(sorting_analyzer, unit_ids, tmp_data, **me
     nn_result = namedtuple("NearestNeighborResult", ["nn_hit_rate", "nn_miss_rate"])
 
     # Use pre-computed PCA data
-    pca_data_per_unit = tmp_data["pca_data_per_unit"]
+    pca_unit_and_neighbors = tmp_data["pca_unit_and_neighbors"]
 
     nn_hit_rate_dict = {}
     nn_miss_rate_dict = {}
 
     for unit_id in unit_ids:
-        pcs_flat, labels = pca_data_per_unit[unit_id]
+        pcs_flat, labels = pca_unit_and_neighbors[unit_id]
 
         try:
             nn_hit_rate, nn_miss_rate = nearest_neighbors_metrics(pcs_flat, labels, unit_id, **metric_params)
@@ -357,13 +359,13 @@ class NearestNeighborAdvanced(BaseMetric):
 
 def _silhouette_metric_function(sorting_analyzer, unit_ids, tmp_data, **metric_params):
     # Use pre-computed PCA data
-    pca_data_per_unit = tmp_data["pca_data_per_unit"]
+    pca_unit_and_neighbors = tmp_data["pca_unit_and_neighbors"]
 
     silhouette_dict = {}
     method = metric_params.get("method", "simplified")
 
     for unit_id in unit_ids:
-        pcs_flat, labels = pca_data_per_unit[unit_id]
+        pcs_flat, labels = pca_unit_and_neighbors[unit_id]
 
         try:
             if method == "simplified":
@@ -425,8 +427,8 @@ def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
     ----------
     Based on metrics described in [Schmitzer-Torbert]_
     """
-    import scipy.stats
     import scipy.spatial.distance
+    import scipy.stats
 
     pcs_for_this_unit = all_pcs[all_labels == this_unit_id]
     pcs_for_other_units = all_pcs[all_labels != this_unit_id]
