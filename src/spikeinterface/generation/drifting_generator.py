@@ -623,7 +623,7 @@ def generate_drifting_recording(
 
     if extra_outputs:
         extra_infos = dict(
-            unit_locations=unit_locations, 
+            unit_locations=unit_locations,
             templates=static_templates,
             drifting_templates=drifting_templates,
             generate_templates_kwargs=generate_templates_kwargs,
