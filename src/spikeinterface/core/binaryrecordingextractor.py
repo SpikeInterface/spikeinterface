@@ -230,6 +230,8 @@ class BinaryRecordingSegment(BaseRecordingSegment):
         end_frame: int | None = None,
         channel_indices: list | None = None,
     ) -> np.ndarray:
+        if self.time_axis == 1:
+            return self._get_traces_channel_major(start_frame, end_frame, channel_indices)
 
         # Calculate byte offsets for start and end frames
         start_byte = self.file_offset + start_frame * self.bytes_per_sample
@@ -251,10 +253,7 @@ class BinaryRecordingSegment(BaseRecordingSegment):
 
         # Create a numpy array using the mmap object as the buffer
         # Note that the shape must be recalculated based on the new data chunk
-        if self.time_axis == 0:
-            shape = ((end_frame - start_frame), self.num_channels)
-        else:
-            shape = (self.num_channels, (end_frame - start_frame))
+        shape = ((end_frame - start_frame), self.num_channels)
 
         # Now the entire array should correspond to the data between start_frame and end_frame, so we can use it directly
         traces = np.ndarray(
@@ -264,11 +263,28 @@ class BinaryRecordingSegment(BaseRecordingSegment):
             offset=start_offset,
         )
 
-        if self.time_axis == 1:
-            traces = traces.T
-
         if channel_indices is not None:
             traces = traces[:, channel_indices]
+
+        return traces
+
+    def _get_traces_channel_major(self, start_frame, end_frame, channel_indices):
+        # With time_axis=1 each channel is stored contiguously, so a time window is one block per channel
+        # and not a single contiguous block: map each channel's block separately
+        num_frames = end_frame - start_frame
+        channel_indices = np.arange(self.num_channels)[slice(None) if channel_indices is None else channel_indices]
+        traces = np.empty((num_frames, channel_indices.size), dtype=self.dtype)
+        if num_frames == 0:
+            return traces
+
+        itemsize = self.dtype.itemsize
+        for i, channel_index in enumerate(channel_indices):
+            start_byte = self.file_offset + (channel_index * self.num_samples + start_frame) * itemsize
+            memmap_offset, start_offset = divmod(start_byte, mmap.ALLOCATIONGRANULARITY)
+            memmap_offset *= mmap.ALLOCATIONGRANULARITY
+            length = start_offset + num_frames * itemsize
+            memmap_obj = mmap.mmap(self.file.fileno(), length=length, access=mmap.ACCESS_READ, offset=memmap_offset)
+            traces[:, i] = np.frombuffer(memmap_obj, dtype=self.dtype, count=num_frames, offset=start_offset)
 
         return traces
 

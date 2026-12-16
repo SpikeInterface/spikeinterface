@@ -8,23 +8,24 @@ This module implements generation of more realistic signal than `spikeinterface.
 
 """
 
-from __future__ import annotations
 import numpy as np
 
 from probeinterface import generate_multi_columns_probe, get_probe, generate_tetrode
 
-from spikeinterface import Templates
-from spikeinterface.core import ms_to_samples
 from spikeinterface.core.core_tools import _ensure_seed
 from spikeinterface.core.generate import (
     generate_unit_locations,
     generate_sorting,
-    generate_templates,
     synthesize_amplitude_factor,
     _ensure_unit_params,
 )
-from .drift_tools import DriftingTemplates, make_linear_displacement, InjectDriftingTemplatesRecording
+
 from spikeinterface.core.generate import InjectTemplatesRecording, setup_inject_templates_recording
+from .drift_tools import (
+    generate_drifting_templates_synthetic,
+    make_linear_displacement,
+    InjectDriftingTemplatesRecording,
+)
 from .noise_tools import generate_noise
 from probeinterface import Probe
 
@@ -558,36 +559,9 @@ def generate_drifting_recording(
     generate_templates_kwargs = fix_generate_templates_kwargs(generate_templates_kwargs, num_units, seed)
 
     # generate templates
-    templates_array = generate_templates(
-        channel_locations, unit_locations, sampling_frequency=sampling_frequency, seed=seed, **generate_templates_kwargs
+    drifting_templates, static_templates = generate_drifting_templates_synthetic(
+        probe, unit_locations, displacements_steps, sampling_frequency, generate_templates_kwargs, seed, static_only
     )
-
-    if not static_only:
-        num_displacement = displacements_steps.shape[0]
-        templates_array_moved = np.zeros(shape=(num_displacement,) + templates_array.shape, dtype=templates_array.dtype)
-        for i in range(num_displacement):
-            unit_locations_moved = unit_locations.copy()
-            unit_locations_moved[:, :2] += displacements_steps[i, :][np.newaxis, :]
-            templates_array_moved[i, :, :, :] = generate_templates(
-                channel_locations,
-                unit_locations_moved,
-                sampling_frequency=sampling_frequency,
-                seed=seed,
-                **generate_templates_kwargs,
-            )
-
-    ms_before = generate_templates_kwargs["ms_before"]
-    nbefore = ms_to_samples(ms_before, sampling_frequency)
-    templates = Templates(
-        templates_array=templates_array,
-        sampling_frequency=sampling_frequency,
-        nbefore=nbefore,
-        probe=probe,
-        is_in_uV=True,
-    )
-
-    if not static_only:
-        drifting_templates = DriftingTemplates.from_static_templates(templates)
 
     sorting.set_property("gt_unit_locations", unit_locations)
 
@@ -595,13 +569,6 @@ def generate_drifting_recording(
     max_channel_index = np.argmin(distances, axis=1)
     sorting.set_property("max_channel_index", max_channel_index)
 
-    ## Important precompute displacement do not work on border and so do not work for tetrode
-    # here we bypass the interpolation and regenerate templates at several positions.
-    ## drifting_templates.precompute_displacements(displacements_steps)
-    # shape (num_displacement, num_templates, num_samples, num_channels)
-    if not static_only:
-        drifting_templates.templates_array_moved = templates_array_moved
-        drifting_templates.displacements = displacements_steps
 
     if noise is None:
         noise = generate_noise(
@@ -616,6 +583,10 @@ def generate_drifting_recording(
         assert noise.probe.get_contact_count() == probe.get_contact_count(), "Noise num channels mismatch"
         assert noise.get_total_duration() == duration, "Noise duration should be the same as the recording duration"
 
+    sorting.set_property("gt_unit_locations", unit_locations)
+    sorting.set_property("max_channel_index", max_channel_index)
+    sorting.set_property("main_channel_id", noise.channel_ids[max_channel_index])
+
     amplitude_factor = synthesize_amplitude_factor(
         num_spikes=sorting.count_total_num_spikes(),
         amplitude_factor=amplitude_factor,
@@ -623,7 +594,6 @@ def generate_drifting_recording(
         seed=seed,
     )
 
-    print(templates)
     static_recording = InjectTemplatesRecording(
         sorting=sorting,
         parent_recording=noise,
@@ -654,12 +624,19 @@ def generate_drifting_recording(
 
     if extra_outputs:
         extra_infos = dict(
-            unit_locations=unit_locations, templates=templates, generate_templates_kwargs=generate_templates_kwargs
+            unit_locations=unit_locations, 
+            templates=templates, 
+            generate_templates_kwargs=generate_templates_kwargs,
+            templates=static_templates,
+            drifting_templates=drifting_templates,
+            generate_templates_kwargs=generate_templates_kwargs,
         )
         if not static_only:
             extra_infos["displacement_vectors"] = displacement_vectors
             extra_infos["displacement_sampling_frequency"] = displacement_sampling_frequency
             extra_infos["displacement_unit_factor"] = displacement_unit_factor
+            extra_infos["drifting_templates"] = drifting_templates
+            extra_infos["unit_displacements"] = unit_displacements
         return static_recording, drifting_recording, sorting, extra_infos
     else:
         return static_recording, drifting_recording, sorting

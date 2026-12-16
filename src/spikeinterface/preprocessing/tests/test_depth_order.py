@@ -41,6 +41,11 @@ def test_depth_order():
     assert np.array_equal(rec_sorted.get_channel_ids(), [4, 3, 2, 0, 1])
     assert np.array_equal(rec_sorted.get_traces(), orig_traces[:, [4, 3, 2, 0, 1]])
 
+    # subset of channels
+    rec_sorted = depth_order(rec, channel_ids=[1, 2, 4])
+    assert np.array_equal(rec_sorted.get_channel_ids(), [4, 2, 1])
+    assert np.array_equal(rec_sorted.get_traces(), orig_traces[:, [4, 2, 1]])
+
 
 def test_depth_order_parent_recording_from_dict():
     """
