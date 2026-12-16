@@ -107,7 +107,11 @@ class MatchedFilteringPeakDetector(PeakDetector):
     def compute(self, traces, start_frame, end_frame, segment_index, max_margin):
         assert HAVE_NUMBA, "You need to install numba"
         conv_traces = self.get_convolved_traces(traces)
-        conv_traces = conv_traces[:, self.conv_margin : -self.conv_margin]
+        # the "valid" convolution value at index k is the match of the prototype peak at sample k + nbefore:
+        # keep the values whose peak sample is in [conv_margin, num_samples - conv_margin), so that, after the
+        # exclude_sweep_size + 1 borders removed by the detection, the searched samples are [margin, num_samples - margin)
+        num_samples = traces.shape[0]
+        conv_traces = conv_traces[:, self.conv_margin - self.nbefore : num_samples - self.conv_margin - self.nbefore]
         conv_traces = conv_traces.reshape(self.num_z_factors, self.num_templates, conv_traces.shape[1])
 
         z_inds, template_inds, samples_inds = _numba_detect_peak_matched_filtering(
@@ -125,7 +129,7 @@ class MatchedFilteringPeakDetector(PeakDetector):
         if self.peak_sign == "both":
             chan_inds = chan_inds % self.num_channels
 
-        samples_inds = samples_inds + self.conv_margin + self.nbefore
+        samples_inds = samples_inds + self.conv_margin
 
         peak_amplitudes = traces[samples_inds, chan_inds]
 
