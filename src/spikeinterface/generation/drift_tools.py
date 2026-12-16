@@ -448,7 +448,6 @@ def generate_drifting_templates_synthetic(
     else:
         drifting_templates = None
 
-
     return drifting_templates, static_templates
 
 
