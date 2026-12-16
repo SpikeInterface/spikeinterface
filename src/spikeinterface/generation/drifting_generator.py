@@ -569,7 +569,6 @@ def generate_drifting_recording(
     max_channel_index = np.argmin(distances, axis=1)
     sorting.set_property("max_channel_index", max_channel_index)
 
-
     if noise is None:
         noise = generate_noise(
             probe=probe,
