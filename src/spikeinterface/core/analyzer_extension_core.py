@@ -14,6 +14,8 @@ import warnings
 import numpy as np
 from collections import namedtuple
 
+from probeinterface import Probe
+
 from .numpyextractors import NumpySorting
 from .sortinganalyzer import SortingAnalyzer, AnalyzerExtension, register_result_extension
 from .waveform_tools import extract_waveforms_to_single_buffer, estimate_templates_with_accumulator
@@ -378,6 +380,24 @@ compute_waveforms = ComputeWaveforms.function_factory()
 register_result_extension(ComputeWaveforms)
 
 
+def _get_single_probe(sorting_analyzer):
+    """
+    Return the probe of the analyzer or, if there are several, a dummy probe with all contacts in channel order.
+    """
+    probegroup = sorting_analyzer.get_probegroup()
+    if len(probegroup.probes) == 1:
+        return probegroup.probes[0]
+
+    contacts = probegroup.to_numpy(complete=True)
+    contacts = contacts[np.argsort(contacts["device_channel_indices"])]
+
+    # contact ids must be unique within a probe, but can be repeated across probes
+    if len(np.unique(contacts["contact_ids"])) < len(contacts):
+        contacts["contact_ids"] = [f"{p}_{c}" for p, c in zip(contacts["probe_index"], contacts["contact_ids"])]
+
+    return Probe.from_numpy(contacts)
+
+
 class ComputeTemplates(AnalyzerExtension):
     """
     AnalyzerExtension that computes templates (average, std, median, percentile, ...)
@@ -692,7 +712,7 @@ class ComputeTemplates(AnalyzerExtension):
                 nbefore=self.nbefore,
                 channel_ids=self.sorting_analyzer.channel_ids,
                 unit_ids=self.sorting_analyzer.unit_ids,
-                probe=self.sorting_analyzer.get_probe(),
+                probe=_get_single_probe(self.sorting_analyzer),
             )
         else:
             raise ValueError("outputs must be `numpy` or `Templates`")
@@ -757,7 +777,7 @@ class ComputeTemplates(AnalyzerExtension):
                 nbefore=self.nbefore,
                 channel_ids=self.sorting_analyzer.channel_ids,
                 unit_ids=unit_ids,
-                probe=self.sorting_analyzer.get_probe(),
+                probe=_get_single_probe(self.sorting_analyzer),
                 is_in_uV=self.sorting_analyzer.return_in_uV,
             )
         else:
