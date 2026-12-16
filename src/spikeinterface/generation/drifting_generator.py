@@ -597,8 +597,8 @@ def generate_drifting_recording(
     static_recording = InjectTemplatesRecording(
         sorting=sorting,
         parent_recording=noise,
-        templates=templates.templates_array,
-        nbefore=templates.nbefore,
+        templates=static_templates.templates_array,
+        nbefore=static_templates.nbefore,
         num_samples=[int(duration * sampling_frequency)],
         amplitude_factor=amplitude_factor,
     )
@@ -625,8 +625,6 @@ def generate_drifting_recording(
     if extra_outputs:
         extra_infos = dict(
             unit_locations=unit_locations, 
-            templates=templates, 
-            generate_templates_kwargs=generate_templates_kwargs,
             templates=static_templates,
             drifting_templates=drifting_templates,
             generate_templates_kwargs=generate_templates_kwargs,
