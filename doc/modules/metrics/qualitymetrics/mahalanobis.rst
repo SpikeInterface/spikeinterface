@@ -50,6 +50,47 @@ This yields L-ratio, which can be expressed as:
 .. math::
     L_{\mathrm{ratio}}(C) = \frac{L(C)}{N_s}
 
+Approximation
+~~~~~~~~~~~~~
+
+Both metrics are defined on all spikes, and their exact values can therefore be very expensive to compute.
+Instead, we estimate the values by computing the metrics on a random sample of spikes (500 per unit
+by default, set by :code:`max_spikes_per_unit` in the :code:`random_spikes` extension). Larger samples will yield
+more accurate approximations, but will require more disk space and peak memory usage:
+
++-----------------+------------------------------+------------------------------+------------------------------+
+| Spikes sampled  | Error, tetrodes              | Error, Neuropixels           | Memory, Neuropixels 1.0,     |
+| per unit        |                              |                              | 300 units                    |
+|                 +--------------------+---------+--------------------+---------+--------------+---------------+
+|                 | Isolation distance | L-ratio | Isolation distance | L-ratio | Disk         | Peak memory   |
++=================+====================+=========+====================+=========+==============+===============+
+| 500 (default)   | 2.9 %              | 5.6 %   | 3.3 %              | 16.5 %  | 0.87 GB      | 72 MB         |
++-----------------+--------------------+---------+--------------------+---------+--------------+---------------+
+| 1,000           | 2.2 %              | 4.4 %   | 2.1 %              | 10.6 %  | 1.7 GB       | 72 MB         |
++-----------------+--------------------+---------+--------------------+---------+--------------+---------------+
+| 2,000           | 1.4 %              | 2.7 %   | 1.4 %              | 7.3 %   | 3.5 GB       | 72 MB         |
++-----------------+--------------------+---------+--------------------+---------+--------------+---------------+
+| 5,000           | 1.2 %              | 1.7 %   | 0.7 %              | 3.9 %   | 8.7 GB       | 170 MB        |
++-----------------+--------------------+---------+--------------------+---------+--------------+---------------+
+| 10,000          | 0.7 %              | 1.2 %   | 0.5 %              | 2.3 %   | 17 GB        | 330 MB        |
++-----------------+--------------------+---------+--------------------+---------+--------------+---------------+
+| 20,000          | 0.5 %              | 1.0 %   | 0.2 %              | 0.9 %   | 35 GB        | 670 MB        |
++-----------------+--------------------+---------+--------------------+---------+--------------+---------------+
+
+Errors are the median over units of one run's error against the value on all spikes, for 102 units of a 48 h
+tetrode recording (20 features) and 268 units of a 6 h Neuropixels recording (45 features). Memory is for a
+Neuropixels 1.0 probe with 300 units and a 40 min recording, at the default settings. Disk is the size of the
+waveforms and PC projections (caution: opening the analyzer loads these into memory unless :code:`lazy=True`).
+Peak memory is in addition to what the analyzer already holds.
+
+To estimate the values on all spikes, each sampled spike of another unit counts for that unit's total spikes over
+its sampled spikes, and :math:`N_s` is the unit's total. Every :math:`D^2` is also multiplied by
+:math:`\frac{m - p - 2}{m - 1} \cdot \frac{N_s - 1}{N_s - p - 2}`, where :math:`m` is the unit's sampled spikes and
+:math:`p` the number of features: the inverse of a covariance estimated from :math:`m` spikes is on average
+:math:`(m - 1) / (m - p - 2)` times too large, and the value on all spikes carries the same factor at :math:`N_s`.
+Nothing changes for a unit sampled in full. Both metrics are NaN when only some of a unit's spikes are sampled and
+they number :math:`p + 2` or fewer.
+
 
 
 Expectation and use
@@ -72,7 +113,13 @@ Example code
 
     from spikeinterface.metrics.quality.pca_metrics import mahalanobis_metrics
 
-    isolation_distance, l_ratio = mahalanobis_metrics(all_pcs=all_pcs, all_labels=all_labels, this_unit_id=0)
+    # Here all_pcs holds only a sample of each unit's spikes, as an analyzer's PCs do by default, so we provide every
+    # unit's total spike count. Without it, the function would treat the sample as if it held every spike, which skews
+    # both metrics (see "Approximation" above).
+    n_spikes_all_units = sorting_analyzer.sorting.count_num_spikes_per_unit()
+    isolation_distance, l_ratio = mahalanobis_metrics(
+        all_pcs=all_pcs, all_labels=all_labels, this_unit_id=0, n_spikes_all_units=n_spikes_all_units
+    )
 
 
 References
