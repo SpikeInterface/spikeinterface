@@ -178,6 +178,15 @@ def test_sparse_and_dense_are_close(peaks_and_recording, method):
         np.testing.assert_allclose(peak_locations_sparse["z"], peak_locations_dense["z"], rtol=0.01, atol=1)
 
 
+@pytest.mark.parametrize("method", ["center_of_mass", "monopolar_triangulation", "grid_convolution"])
+def test_localize_no_peaks(peaks_and_recording, method):
+    # this used to fail when there were no peaks
+    recording, peaks = peaks_and_recording
+    job_kwargs = dict(n_jobs=2, chunk_size=10000, progress_bar=False)
+    peak_locations = localize_peaks(recording, peaks[:0], method=method, job_kwargs=job_kwargs)
+    assert peak_locations.shape == (0,)
+
+
 if __name__ == "__main__":
     import pytest
 
