@@ -1,6 +1,7 @@
 from pathlib import Path
 import inspect
 import warnings
+import numpy as np
 from spikeinterface.core import BaseRecording
 from spikeinterface.core.core_tools import is_dict_extractor, is_path_remote
 from spikeinterface.core.zarrextractors import super_zarr_open
@@ -316,32 +317,35 @@ def _make_pipeline_list_from_recording_dict(recording_dict):
     into a preprocessing pipeline list.
     """
 
-    pipeline_dict_from_file = {}
-    _ = _load_pp_from_dict(recording_dict, pipeline_dict_from_file)
+    steps_from_file = []
+    _ = _load_pp_from_dict(recording_dict, steps_from_file)
+    return _make_preprocessing_list_from_steps(steps_from_file)
 
+
+def _make_preprocessing_list_from_steps(steps):
+    """
+    Keeps the preprocessing steps of a list of (class, kwargs) steps, in the same order,
+    without their `recording` and `parent_recording` kwargs.
+    """
     preprocessing_list = []
-    for preprocessor in pipeline_dict_from_file:
+    for preprocessor, kwargs in steps:
         preprocessor_class_name = preprocessor.split(".")[-1]
 
         preprocessor_function = preprocessor_dict.get(preprocessor_class_name)
         if preprocessor_function is None:
             continue
 
-        pp_kwargs = {
-            key: value
-            for key, value in pipeline_dict_from_file[preprocessor].items()
-            if key not in ["recording", "parent_recording"]
-        }
+        pp_kwargs = {key: value for key, value in kwargs.items() if key not in ["recording", "parent_recording"]}
 
         preprocessing_list.append({"name": preprocessor_function.__name__, "params": pp_kwargs})
 
     return preprocessing_list
 
 
-def _load_pp_from_dict(prov_dict, kwargs_dict):
+def _load_pp_from_dict(prov_dict, steps):
     """
     Recursive function used to iterate through a recording dictionary,
-    extract preprocessing steps and their kwargs, and add them to `kwargs_dict`.
+    extract preprocessing steps and their kwargs, and append them to `steps`.
     Based on `_load_extractor_from_dict` from spikeinterface.core.base.
 
     Parameters
@@ -349,9 +353,9 @@ def _load_pp_from_dict(prov_dict, kwargs_dict):
     prov_dict : dict
         The dictionary created when a recording is saved by the
         `save_to_folder` method from `spikeinterface.core.base`.
-    kwargs_dict : dict
-        A dictionary just containing the preprocessing step names and their kwargs,
-        extracted from prov_dict.
+    steps : list
+        A list of (class, kwargs) tuples, in the order in which the steps are applied,
+        extracted from prov_dict. Several steps of the same class are all kept.
 
     Returns
     -------
@@ -360,26 +364,69 @@ def _load_pp_from_dict(prov_dict, kwargs_dict):
     """
     this_level_kwargs = dict()
 
-    prov_dict_to_kwargs_dict = lambda x: _load_pp_from_dict(x, kwargs_dict) if is_dict_extractor(x) else x
-
     for name, value in prov_dict["kwargs"].items():
         if is_dict_extractor(value):
-            this_level_kwargs[name] = _load_pp_from_dict(value, kwargs_dict)
+            # only the `recording` and `parent_recording` chains are steps of this pipeline:
+            # the steps of another recording argument, e.g. `recording_to_detect`, are not added
+            value_steps = steps if name in ["recording", "parent_recording"] else []
+            this_level_kwargs[name] = _load_pp_from_dict(value, value_steps)
         elif isinstance(value, BaseRecording):
             extractor_as_dict = value.to_dict()
             if name in ["recording", "parent_recording"]:
-                this_level_kwargs[name] = _load_pp_from_dict(extractor_as_dict, kwargs_dict)
+                this_level_kwargs[name] = _load_pp_from_dict(extractor_as_dict, steps)
             else:  # this branch takes care of other arguments being a recording, e.g., `recording_to_detect`
                 this_level_kwargs[name] = value
-        elif isinstance(value, dict):
-            this_level_kwargs[name] = {k: prov_dict_to_kwargs_dict(v) for k, v in value.items()}
-        elif isinstance(value, list):
-            this_level_kwargs[name] = [prov_dict_to_kwargs_dict(e) for e in value]
+        elif isinstance(value, (dict, list)):
+            # a list or dict of recordings, e.g. in an aggregated recording: each recording is a branch
+            branches_steps = []
+
+            def load_branch(element):
+                if is_dict_extractor(element):
+                    branches_steps.append([])
+                    return _load_pp_from_dict(element, branches_steps[-1])
+                elif isinstance(element, BaseRecording):
+                    branches_steps.append([])
+                    _load_pp_from_dict(element.to_dict(), branches_steps[-1])
+                return element
+
+            if isinstance(value, dict):
+                this_level_kwargs[name] = {k: load_branch(v) for k, v in value.items()}
+            else:
+                this_level_kwargs[name] = [load_branch(e) for e in value]
+            steps.extend(_merge_branches_steps(branches_steps))
         else:
             this_level_kwargs[name] = value
 
-    kwargs_dict[prov_dict["class"]] = this_level_kwargs
+    steps.append((prov_dict["class"], this_level_kwargs))
     return this_level_kwargs
+
+
+def _merge_branches_steps(branches_steps):
+    """
+    A preprocessing list is applied to the whole recording, so all the branches (e.g. the groups of
+    an aggregated recording) must have the same preprocessing steps, which are then kept only once.
+    """
+    if len(branches_steps) == 0:
+        return []
+    first_branch_list = _make_preprocessing_list_from_steps(branches_steps[0])
+    for branch_steps in branches_steps[1:]:
+        if not _are_preprocessing_lists_equal(_make_preprocessing_list_from_steps(branch_steps), first_branch_list):
+            raise ValueError(
+                "The recordings of an aggregated recording have different preprocessing steps, "
+                "which cannot be represented by a single preprocessing list."
+            )
+    return branches_steps[0]
+
+
+def _are_preprocessing_lists_equal(a, b):
+    """Compare two preprocessing lists, recursing into their nested dicts, lists and arrays."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_are_preprocessing_lists_equal(a[key], b[key]) for key in a)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_are_preprocessing_lists_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        return np.array_equal(a, b)
+    return bool(a == b)
 
 
 def _get_all_kwargs_and_values(my_pipeline):

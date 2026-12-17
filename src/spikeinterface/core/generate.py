@@ -513,7 +513,7 @@ class TransformSorting(BaseSorting):
 
         sorting1 : BaseSorting
             The first sorting
-        dict_list : list[dict] | dict
+        units_dict_list : list[dict] | dict
             A list of dict with unit_ids as keys and spike times as values.
         refractory_period_ms : float, default: None
             The refractory period violation to prevent duplicates and/or unphysiological addition
@@ -2167,8 +2167,19 @@ def generate_unit_locations(
     rng = np.random.default_rng(seed=seed)
     units_locations = np.zeros((num_units, 3), dtype="float32")
 
-    minimum_x, maximum_x = np.min(channel_locations[:, 0]) - margin_um, np.max(channel_locations[:, 0]) + margin_um
-    minimum_y, maximum_y = np.min(channel_locations[:, 1]) - margin_um, np.max(channel_locations[:, 1]) + margin_um
+    if isinstance(margin_um, (int, float)):
+        margin_um = (float(margin_um), float(margin_um))
+    else:
+        assert len(margin_um) == 2, "margin_um must be a float or a tuple of two floats"
+
+    minimum_x, maximum_x = (
+        np.min(channel_locations[:, 0]) - margin_um[0],
+        np.max(channel_locations[:, 0]) + margin_um[0],
+    )
+    minimum_y, maximum_y = (
+        np.min(channel_locations[:, 1]) - margin_um[1],
+        np.max(channel_locations[:, 1]) + margin_um[1],
+    )
 
     units_locations[:, 0] = rng.uniform(minimum_x, maximum_x, size=num_units)
     if distribution == "uniform":

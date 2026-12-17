@@ -126,13 +126,16 @@ class MultiSortingComparison(BaseMultiComparison, MixinSpikeTrainComparison):
                     sorting2 = self.object_list[self.name_list.index(sorter2)]
                     sp1 = sorting1.get_unit_spike_train(unit1, seg_index)
                     sp2 = sorting2.get_unit_spike_train(unit2, seg_index)
+                    # compare_spike_trains matches spikes within delta_frames // 2, while units are matched
+                    # within self.delta_frames: use the same tolerance for the agreement spike trains
+                    delta_frames = 2 * self.delta_frames
                     if self._spiketrain_mode == "union":
-                        lab1, lab2 = compare_spike_trains(sp1, sp2)
+                        lab1, lab2 = compare_spike_trains(sp1, sp2, delta_frames=delta_frames)
                         # add FP to spike train 1 (FP are the only spikes outside the union)
                         fp_idx2 = np.where(np.array(lab2) == "FP")[0]
                         spike_train = np.sort(np.concatenate((sp1, sp2[fp_idx2])))
                     elif self._spiketrain_mode == "intersection":
-                        lab1, lab2 = compare_spike_trains(sp1, sp2)
+                        lab1, lab2 = compare_spike_trains(sp1, sp2, delta_frames=delta_frames)
                         # TP are the spikes in the intersection
                         tp_idx1 = np.where(np.array(lab1) == "TP")[0]
                         spike_train = np.array(sp1)[tp_idx1]

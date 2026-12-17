@@ -79,6 +79,21 @@ def test_compare_multiple_sorters(setup_module):
     assert np.all([agreement_2.get_unit_property(u, "agreement_number")] == 2 for u in agreement_2.get_unit_ids())
 
 
+def test_agreement_spiketrains_use_delta_time():
+    # the matched units are shifted by more than half of delta_frames (12 frames) but less than delta_frames
+    sampling_frequency = 30000.0
+    spike_frames = np.arange(1000, 601000, 3000)
+    sorting1 = NumpySorting.from_unit_dict({"a": spike_frames}, sampling_frequency)
+    sorting2 = NumpySorting.from_unit_dict({"b": spike_frames + 8}, sampling_frequency)
+
+    for spiketrain_mode in ("union", "intersection"):
+        msc = compare_multiple_sorters([sorting1, sorting2], delta_time=0.4, spiketrain_mode=spiketrain_mode)
+        agreement = msc.get_agreement_sorting(minimum_agreement_count=2)
+        assert agreement.get_num_units() == 1
+        spike_train = agreement.get_unit_spike_train(agreement.unit_ids[0])
+        np.testing.assert_array_equal(spike_train, spike_frames)
+
+
 def test_compare_multi_segment():
     num_segments = 3
     sort = generate_sorting(durations=[10] * num_segments)
