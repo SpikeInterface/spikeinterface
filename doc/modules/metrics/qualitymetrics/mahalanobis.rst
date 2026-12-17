@@ -80,7 +80,7 @@ more accurate approximations, but will require more disk space and peak memory u
 Errors are the median over units of one run's error against the value on all spikes, for 102 units of a 48 h
 tetrode recording (20 features) and 268 units of a 6 h Neuropixels recording (45 features). Memory is for a
 Neuropixels 1.0 probe with 300 units and a 40 min recording, at the default settings. Disk is the size of the
-waveforms and PC projections (caution: opening the analyzer loads these into memory unless :code:`lazy=True`). 
+waveforms and PC projections (caution: opening the analyzer loads these into memory unless :code:`lazy=True`).
 Peak memory is in addition to what the analyzer already holds.
 
 To estimate the values on all spikes, each sampled spike of another unit counts for that unit's total spikes over
