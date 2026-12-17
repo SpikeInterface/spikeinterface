@@ -197,7 +197,7 @@ class ComputeTemplateMetrics(BaseMetricExtension):
             warnings.warn(
                 "'include_multi_channel_metrics' is deprecated and will be removed in version 0.109.0. "
                 "Specify multi-channel metrics explicitly via 'metric_names' instead.",
-                DeprecationWarning,
+                FutureWarning,
                 stacklevel=2,
             )
 
@@ -242,7 +242,7 @@ class ComputeTemplateMetrics(BaseMetricExtension):
         import pandas as pd
         from scipy.signal import resample_poly
 
-        # compute main_channel_templates and multi_channel_templates (if include_multi_channel_metrics is True)
+        # compute main_channel_templates and multi_channel_templates (if any multi-channel metric is requested)
         tmp_data = {}
 
         if unit_ids is None:
@@ -260,7 +260,7 @@ class ComputeTemplateMetrics(BaseMetricExtension):
         tmp_data["sampling_frequency"] = sampling_frequency_up
 
         include_multi_channel_metrics = bool(self.params.get("include_multi_channel_metrics")) or any(
-            m in get_multi_channel_template_metric_names() for m in self.params["metrics_to_compute"]
+            m in get_multi_channel_template_metric_names() for m in self.params["metric_names"]
         )
 
         extremum_channel_indices = sorting_analyzer.get_main_channels(outputs="index", with_dict=True)

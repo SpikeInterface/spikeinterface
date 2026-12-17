@@ -1,5 +1,6 @@
 import pytest
 from spikeinterface.curation.bombcell_curation import bombcell_label_units
+from spikeinterface.metrics import get_template_metric_list
 
 
 @pytest.fixture
@@ -8,7 +9,7 @@ def sorting_analyzer_with_metrics(sorting_analyzer_for_curation):
 
     sorting_analyzer = sorting_analyzer_for_curation
     sorting_analyzer.compute("quality_metrics")
-    sorting_analyzer.compute("template_metrics", include_multi_channel_metrics=True)
+    sorting_analyzer.compute("template_metrics", metric_names=get_template_metric_list())
     return sorting_analyzer
 
 

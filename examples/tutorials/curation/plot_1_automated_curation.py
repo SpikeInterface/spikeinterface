@@ -27,6 +27,7 @@ import matplotlib.pyplot as plt
 
 import spikeinterface.core as si
 import spikeinterface.curation as sc
+import spikeinterface.metrics as sm
 import spikeinterface.widgets as sw
 
 # note: you can use more cores using e.g.
@@ -71,8 +72,8 @@ print(model.feature_names_in_)
 
 recording, sorting = si.generate_ground_truth_recording(num_channels=4, seed=4, num_units=10)
 sorting_analyzer = si.create_sorting_analyzer(sorting=sorting, recording=recording)
-sorting_analyzer.compute(['noise_levels','random_spikes','waveforms','templates','spike_locations','spike_amplitudes','correlograms','principal_components','quality_metrics','template_metrics'])
-sorting_analyzer.compute('template_metrics', include_multi_channel_metrics=True)
+sorting_analyzer.compute(['noise_levels','random_spikes','waveforms','templates','spike_locations','spike_amplitudes','correlograms','principal_components','quality_metrics'])
+sorting_analyzer.compute('template_metrics', metric_names=sm.get_template_metric_list())
 
 ##############################################################################
 # This sorting_analyzer now contains the required quality metrics and template metrics.

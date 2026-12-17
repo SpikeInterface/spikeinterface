@@ -172,7 +172,44 @@ def test_explicit_metric_names_respected_with_many_channels():
 
 
 def test_include_multi_channel_metrics_deprecation_warning(small_sorting_analyzer):
-    with pytest.warns(DeprecationWarning, match="include_multi_channel_metrics"):
+    with pytest.warns(FutureWarning, match="include_multi_channel_metrics"):
         small_sorting_analyzer.compute(
             "template_metrics", include_multi_channel_metrics=True, delete_existing_metrics=True
         )
+
+
+@pytest.mark.parametrize("num_channels", [16, 64])
+def test_merge_and_split_preserve_multi_channel_metrics_after_single_metric_recompute(num_channels):
+    import warnings
+
+    from spikeinterface.core import create_sorting_analyzer, generate_ground_truth_recording
+    from spikeinterface.metrics import get_template_metric_list
+
+    recording, sorting = generate_ground_truth_recording(
+        durations=[2.0], num_channels=num_channels, num_units=3, seed=0
+    )
+    analyzer = create_sorting_analyzer(sorting, recording, sparse=False)
+    analyzer.compute(["random_spikes", "templates"])
+
+    if num_channels >= 64:
+        analyzer.compute("template_metrics")
+    else:
+        analyzer.compute("template_metrics", metric_names=get_template_metric_list())
+
+    analyzer.compute("template_metrics", metric_names=["half_width"])
+
+    unit_0 = analyzer.unit_ids[0]
+    unit_1 = analyzer.unit_ids[1]
+    n_spikes_0 = len(analyzer.sorting.get_unit_spike_train(unit_0))
+    split_indices = [list(range(0, n_spikes_0, 2)), list(range(1, n_spikes_0, 2))]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        merged = analyzer.merge_units([[unit_0, unit_1]])
+        split = analyzer.split_units({unit_0: split_indices})
+
+    assert not any("Error computing metric" in str(w.message) for w in caught)
+    for result_analyzer in (merged, split):
+        tm_data = result_analyzer.get_extension("template_metrics").get_data()
+        assert {"exp_decay", "spread", "velocity_above", "velocity_below"}.issubset(tm_data.columns)
+        assert tm_data["spread"].notna().all()
