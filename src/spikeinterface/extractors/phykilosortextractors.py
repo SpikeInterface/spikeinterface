@@ -326,6 +326,7 @@ class PhySortingExtractor(BasePhyKilosortSortingExtractor):
         self._kwargs = {
             "folder_path": str(Path(folder_path).absolute()),
             "exclude_cluster_groups": exclude_cluster_groups,
+            "load_all_cluster_properties": load_all_cluster_properties,
         }
 
 
@@ -364,7 +365,12 @@ class KiloSortSortingExtractor(BasePhyKilosortSortingExtractor):
             channel_ids=channel_ids,
         )
 
-        self._kwargs = {"folder_path": str(Path(folder_path).absolute()), "keep_good_only": keep_good_only}
+        self._kwargs = {
+            "folder_path": str(Path(folder_path).absolute()),
+            "keep_good_only": keep_good_only,
+            "remove_empty_units": remove_empty_units,
+            "channel_ids": channel_ids,
+        }
 
 
 read_phy = define_function_from_class(source_class=PhySortingExtractor, name="read_phy")
