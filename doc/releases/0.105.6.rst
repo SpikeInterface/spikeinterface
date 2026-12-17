@@ -7,7 +7,7 @@ December 19th 2026
 
 Minor release with bug fixes
 
-sorters:
+preprocessing:
 
 * Add drop_page_cache preprocessor to keep binary recordings out of the page cache (#5024)
 
