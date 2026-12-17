@@ -85,7 +85,7 @@ Version 0.106.0
 * Reduced peak memory usage in several preprocessors (``gaussian_filter``, filters) and in extensions through ``SpikeRetriever`` and ``UnitSelectionSorting`` optimizations (#4903, #4840, #4809, #4783)
 * Significant speedups in template similarity (#4785), amplitude scalings (#4870), phase shift and ``gaussian_filter`` FFTs (#4802, #4853), and Wobble peak search (#4782)
 
-Versions 0.105.1/4
+Versions 0.105.1/6
 ==================
 
 * Minor releases with bug fixes and performance improvements
