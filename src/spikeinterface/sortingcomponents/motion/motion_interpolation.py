@@ -403,12 +403,6 @@ class InterpolateMotionRecording(BasePreprocessor):
         else:
             raise ValueError("Wrong border_mode")
 
-        if recording.get_dtype().kind == "u":
-            warnings.warn(
-                "Interpolating unsigned data can give wrong values at the probe edges. "
-                "Convert it first with `unsigned_to_signed`, setting `bit_depth` if needed."
-            )
-
         dtype_ = np.dtype(recording.get_dtype() if dtype is None else dtype)
         # float16 is also kind "f", so the size is checked to require at least float32
         if dtype_.kind != "f" or dtype_.itemsize < 4:
