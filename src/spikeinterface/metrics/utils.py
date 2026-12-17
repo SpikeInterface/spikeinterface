@@ -1,5 +1,6 @@
 import numpy as np
 from spikeinterface.core.base import unit_period_dtype
+from spikeinterface.core.sorting_tools import cast_periods_to_unit_period_dtype
 
 
 def compute_bin_edges_per_unit(sorting, segment_samples, bin_duration_s=1.0, periods=None, concatenated=True):
@@ -32,6 +33,7 @@ def compute_bin_edges_per_unit(sorting, segment_samples, bin_duration_s=1.0, per
     bin_duration_samples = int(bin_duration_s * sorting.sampling_frequency)
 
     if periods is not None:
+        periods = cast_periods_to_unit_period_dtype(periods)
         for unit_id in sorting.unit_ids:
             unit_index = sorting.id_to_index(unit_id)
             periods_unit = periods[periods["unit_index"] == unit_index]
@@ -91,6 +93,7 @@ def compute_total_samples_per_unit(sorting_analyzer, periods=None):
         Total number of samples for each unit.
     """
     if periods is not None:
+        periods = cast_periods_to_unit_period_dtype(periods)
         total_samples_array = np.zeros(len(sorting_analyzer.unit_ids), dtype="int64")
         sorting = sorting_analyzer.sorting
         for period in periods:

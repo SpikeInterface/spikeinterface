@@ -17,8 +17,9 @@ from spikeinterface.core.sorting_tools import (
     set_properties_after_splits,
     reorder_spike_vector_by_unit_and_segment,
     get_segment_durations,
+    merge_overlapping_periods,
 )
-from spikeinterface.core.base import minimum_spike_dtype
+from spikeinterface.core.base import minimum_spike_dtype, unit_period_dtype
 
 
 @pytest.fixture(params=[True, False], ids=["numba", "numpy"])
@@ -586,6 +587,19 @@ def test_set_properties_after_splits():
     assert is_split3[sorting_post.id_to_index("c")]
     assert is_split3[sorting_post.id_to_index("x")]
     assert not is_split3[sorting_post.id_to_index("a")]
+
+
+def test_merge_overlapping_periods():
+    # fields: segment_index, start_sample_index, end_sample_index, unit_index
+    periods = np.array(
+        [(0, 50, 60, 0), (0, 0, 10, 0), (0, 5, 20, 0), (0, 20, 30, 0), (0, 0, 10, 1), (1, 0, 10, 0)],
+        dtype=unit_period_dtype,
+    )
+    merged = merge_overlapping_periods(periods)
+    expected = np.array([(0, 0, 30, 0), (0, 50, 60, 0), (0, 0, 10, 1), (1, 0, 10, 0)], dtype=unit_period_dtype)
+    np.testing.assert_array_equal(merged, expected)
+    # disjoint periods are returned as they are
+    assert merge_overlapping_periods(merged) is merged
 
 
 def test_remap_unit_indices_in_vector():
