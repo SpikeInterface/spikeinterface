@@ -1,0 +1,21 @@
+.. _release0.105.6:
+
+SpikeInterface 0.105.6 release notes
+------------------------------------
+
+December 19th 2026
+
+Minor release with bug fixes
+
+preprocessing:
+
+* Add ``drop_page_cache`` preprocessor to keep binary recordings out of the page cache (#5024)
+
+curation:
+
+* Load ``sklearn<1.10`` tree models with ``scikit-learn 1.10`` (#5033)
+
+Contributors:
+
+* @alejoe91
+* @h-mayorquin
