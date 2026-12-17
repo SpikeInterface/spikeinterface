@@ -6,6 +6,7 @@ from spikeinterface.core.motion import Motion, ensure_time_bins
 from spikeinterface.preprocessing import get_spatial_interpolation_kernel
 from spikeinterface.preprocessing.basepreprocessor import BasePreprocessor, BasePreprocessorSegment
 from spikeinterface.preprocessing.filter import fix_dtype
+from spikeinterface.preprocessing.unsigned_to_signed import unsigned_to_signed
 
 
 def compute_peak_displacements(peaks, motion, recording, peak_locations=None):
@@ -330,8 +331,8 @@ class InterpolateMotionRecording(BasePreprocessor):
         or interpolation_time_bin_edges_s is supplied.
     dtype : str or np.dtype, optional
         The dtype of the corrected recording. If None, the recording's dtype is used.
-        Interpolation needs at least float32, so integer dtypes and float16 are
-        replaced by float32 with a warning.
+        Interpolation needs at least float32, so signed integer dtypes and float16 are
+        replaced by float32 with a warning. Explicit unsigned output dtypes are not supported.
     **spatial_interpolation_kwargs : dict
         Spatial interpolation kwargs for `interpolate_motion_on_traces`.
 
@@ -403,6 +404,9 @@ class InterpolateMotionRecording(BasePreprocessor):
             spatial_interpolation_kwargs["force_extrapolate"] = False
         else:
             raise ValueError("Wrong border_mode")
+
+        if recording.get_dtype().kind == "u":
+            recording = unsigned_to_signed(recording)
 
         dtype_ = fix_dtype(recording, dtype)
         # float16 is also kind "f", so the size is checked to require at least float32
