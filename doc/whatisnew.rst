@@ -8,6 +8,7 @@ Release notes
 .. toctree::
   :maxdepth: 1
 
+  releases/0.105.6.rst
   releases/0.105.5.rst
   releases/0.105.4.rst
   releases/0.105.3.rst
@@ -68,7 +69,7 @@ Release notes
   releases/0.9.1.rst
 
 
-Versions 0.105.1/5
+Versions 0.105.1/6
 ==================
 
 * Minor releases with bug fixes and performance improvements
