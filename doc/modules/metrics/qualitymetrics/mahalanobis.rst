@@ -113,7 +113,13 @@ Example code
 
     from spikeinterface.metrics.quality.pca_metrics import mahalanobis_metrics
 
-    isolation_distance, l_ratio = mahalanobis_metrics(all_pcs=all_pcs, all_labels=all_labels, this_unit_id=0)
+    # Here all_pcs holds only a sample of each unit's spikes, as an analyzer's PCs do by default, so we provide every
+    # unit's total spike count. Without it, the function would treat the sample as if it held every spike, which skews
+    # both metrics (see "Approximation" above).
+    n_spikes_all_units = sorting_analyzer.sorting.count_num_spikes_per_unit()
+    isolation_distance, l_ratio = mahalanobis_metrics(
+        all_pcs=all_pcs, all_labels=all_labels, this_unit_id=0, n_spikes_all_units=n_spikes_all_units
+    )
 
 
 References
