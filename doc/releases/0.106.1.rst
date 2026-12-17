@@ -3,7 +3,7 @@
 SpikeInterface 0.106.1 release notes
 ------------------------------------
 
-November 17th 2026
+December 17th 2026
 
 Minor release with bug fixes
 
