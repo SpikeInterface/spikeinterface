@@ -525,11 +525,14 @@ def compute_sliding_rp_violations(
     exclude_ref_period_below_ms=0.5,
     max_ref_period_ms=10,
     contamination_values=None,
+    censored_period_ms=0.0,
+    confidence=0.9,
 ):
     """
     Compute sliding refractory period violations, a metric developed by IBL which computes
     contamination by using a sliding refractory period.
-    This metric computes the minimum contamination with at least 90% confidence.
+    This metric computes the minimum contamination at a given level of confidence
+    (default 90%, set with `confidence`).
 
     Parameters
     ----------
@@ -553,11 +556,17 @@ def compute_sliding_rp_violations(
         Maximum refractory period to test in ms.
     contamination_values : 1d array or None, default: None
         The contamination values to test, If None, it is set to np.arange(0.5, 35.5, 0.5).
+    censored_period_ms : float, default: 0.0
+        The period (in ms) in which the sorter cannot return two spikes of one unit (for example because it
+        removes duplicates). Violations are counted and expected only from this period on, as in
+        `compute_refrac_period_violations`. It is rounded up to a bin edge of the correlogram.
+    confidence : float, default: 0.9
+        The confidence at which the contamination is returned.
 
     Returns
     -------
     contamination : dict of floats
-        The minimum contamination at 90% confidence.
+        The minimum contamination at the given confidence.
 
     References
     ----------
@@ -602,6 +611,8 @@ def compute_sliding_rp_violations(
             exclude_ref_period_below_ms,
             max_ref_period_ms,
             contamination_values,
+            censored_period_ms=censored_period_ms,
+            confidence=confidence,
         )
 
     return contamination
@@ -617,10 +628,13 @@ class SlidingRPViolation(BaseMetric):
         "exclude_ref_period_below_ms": 0.5,
         "max_ref_period_ms": 10,
         "contamination_values": None,
+        "censored_period_ms": 0.0,
+        "confidence": 0.9,
     }
     metric_columns = {"sliding_rp_violation": float}
     metric_descriptions = {
-        "sliding_rp_violation": "Minimum contamination at 90% confidence using sliding refractory period method."
+        "sliding_rp_violation": "Minimum contamination at a given level of confidence (default 90%) "
+        "using sliding refractory period method."
     }
     supports_periods = True
 
@@ -1684,6 +1698,8 @@ def slidingRP_violations(
     max_ref_period_ms=10,
     contamination_values=None,
     return_conf_matrix=False,
+    censored_period_ms=0.0,
+    confidence=0.9,
 ):
     """
     A metric developed by IBL which determines whether the refractory period violations
@@ -1708,14 +1724,19 @@ def slidingRP_violations(
         The contamination values to test, if None it is set to np.arange(0.5, 35.5, 0.5) / 100.
     return_conf_matrix : bool, default: False
         If True, the confidence matrix (n_contaminations, n_ref_periods) is returned.
+    censored_period_ms : float, default: 0.0
+        The period (in ms) in which the sorter cannot return two spikes of one unit. See
+        compute_sliding_rp_violations. The confidence matrix is NaN for refractory periods within it.
+    confidence : float, default: 0.9
+        The confidence at which the contamination is returned.
 
     Code adapted from:
     https://github.com/SteinmetzLab/slidingRefractory/blob/master/python/slidingRP/metrics.py#L166
 
     Returns
     -------
-    min_cont_with_90_confidence : dict of floats
-        The minimum contamination with confidence > 90%.
+    min_cont_with_confidence : float
+        The minimum contamination at the given confidence.
     """
     if contamination_values is None:
         # 0.5, 1, ..., 35 % (upper bound inclusive), matching the reference
@@ -1743,27 +1764,36 @@ def slidingRP_violations(
     rp_bin_edges = positive_bin_edges_s[: n_rp_bins + 1]
     rp_centers = (rp_bin_edges[:-1] + rp_bin_edges[1:]) / 2
 
+    # violations are counted from the first bin edge at or after the censored period
+    first_bin = min(int(np.searchsorted(rp_bin_edges, censored_period_ms / 1000.0 - 1e-9)), n_rp_bins)
+    censored_s = rp_bin_edges[first_bin]
+    cumulative = np.cumsum(correlogram_positive[0 : rp_centers.size])
+    if first_bin > 0:
+        cumulative = cumulative - cumulative[first_bin - 1]
+
     conf_matrix = _compute_violations(
-        np.cumsum(correlogram_positive[0 : rp_centers.size])[np.newaxis, :],
+        cumulative[np.newaxis, :],
         firing_rate,
         n_spikes,
         rp_bin_edges[1:][np.newaxis, :],
         contamination_values[:, np.newaxis],
+        censored_period_s=censored_s,
     )
-    test_rp_centers_mask = rp_centers > exclude_ref_period_below_ms / 1000.0  # (in seconds)
+    # only test refractory periods longer than 'exclude_ref_period_below_ms' and than the censored period
+    test_rp_centers_mask = (rp_centers > exclude_ref_period_below_ms / 1000.0) & (rp_bin_edges[1:] > censored_s)
 
-    # only test for refractory period durations greater than 'exclude_ref_period_below_ms'
-    inds_confidence90 = np.vstack(np.where(conf_matrix[:, test_rp_centers_mask] > 0.9))
+    inds_confidence = np.vstack(np.where(conf_matrix[:, test_rp_centers_mask] > confidence))
 
-    if len(inds_confidence90[0]) > 0:
-        minI = np.min(inds_confidence90[0][0])
-        min_cont_with_90_confidence = contamination_values[minI]
+    if len(inds_confidence[0]) > 0:
+        minI = np.min(inds_confidence[0][0])
+        min_cont_with_confidence = contamination_values[minI]
     else:
-        min_cont_with_90_confidence = np.nan
+        min_cont_with_confidence = np.nan
     if return_conf_matrix:
-        return min_cont_with_90_confidence, conf_matrix
+        conf_matrix[:, rp_bin_edges[1:] <= censored_s] = np.nan
+        return min_cont_with_confidence, conf_matrix
     else:
-        return min_cont_with_90_confidence
+        return min_cont_with_confidence
 
 
 def _compute_rp_contamination_one_unit(
@@ -1806,17 +1836,20 @@ def _compute_rp_contamination_one_unit(
     return rp_contamination
 
 
-def _compute_violations(obs_viol, firing_rate, spike_count, ref_period_dur, contamination_prop):
+def _compute_violations(obs_viol, firing_rate, spike_count, ref_period_dur, contamination_prop, censored_period_s=0.0):
     # Expected violations follow the Llobet et al. (2022) formulation, in which
     # contaminating spikes produce violations both with base-neuron spikes and
     # among themselves:
     #   Ve = 2 * ref_period_dur / duration * Nc * (Nb + (Nc - 1) / 2)
     # with Nc = C * N, Nb = (1 - C) * N and duration = N / firing_rate. The
     # previous expression used Nc * N (i.e. Nb + Nc), overestimating Ve.
+    # With a censored period t_c, as in compute_refrac_period_violations, the window
+    # is ref_period_dur - t_c and the duration loses the 2 * N * t_c the censoring blocks.
     n_c = spike_count * contamination_prop
     n_b = spike_count * (1 - contamination_prop)
-    duration = spike_count / firing_rate
-    expected_viol = 2 * ref_period_dur / duration * n_c * (n_b + (n_c - 1) / 2)
+    duration = spike_count / firing_rate - 2 * spike_count * censored_period_s
+    window = np.maximum(ref_period_dur - censored_period_s, 0)
+    expected_viol = 2 * window / duration * n_c * (n_b + (n_c - 1) / 2)
 
     from scipy.stats import poisson
 

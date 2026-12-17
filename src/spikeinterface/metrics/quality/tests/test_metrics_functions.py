@@ -23,6 +23,7 @@ from spikeinterface.metrics.quality.misc_metrics import (
     compute_snrs,
     compute_refrac_period_violations,
     compute_sliding_rp_violations,
+    slidingRP_violations,
     compute_drift_metrics,
     compute_amplitude_medians,
     compute_synchrony_metrics,
@@ -487,6 +488,29 @@ def test_compute_violations_llobet():
 
     confidence = _compute_violations(obs_viol, firing_rate, spike_count, ref_period_dur, contamination_prop)
     assert np.isclose(confidence, expected_confidence)
+
+
+def test_sliding_rp_violations_censored_period():
+    # 20 Hz units with a 2 ms refractory period, 20% contamination and a sorter's censored period of 0.5 ms
+    fs, duration = 30000.0, 600.0
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        n_b, n_c = int(20 * duration * 0.8), int(20 * duration * 0.2)
+        isi = 0.002 + rng.exponential(duration / n_b - 0.002, n_b)
+        times = np.sort(np.concatenate([np.cumsum(isi), rng.uniform(0, duration, n_c)]))
+        times = times[times < duration]
+        times = times[np.r_[True, np.diff(times) > 0.0005]]
+        samples = np.round(times * fs).astype(np.int64)
+        sorting = NumpySorting.from_samples_and_labels([samples], [np.zeros(samples.size, dtype=int)], fs)
+
+        # without the censored period, the empty stretch counts as clean and the contamination appears low
+        assert slidingRP_violations(sorting, duration) < 0.15
+        contamination = slidingRP_violations(sorting, duration, censored_period_ms=0.5)
+        assert contamination >= 0.15
+        assert slidingRP_violations(sorting, duration, censored_period_ms=0.5, confidence=0.5) <= contamination
+
+    # no refractory period is left to test
+    assert np.isnan(slidingRP_violations(sorting, duration, censored_period_ms=12.0))
 
 
 def test_calculate_rp_violations(sorting_analyzer_violations, periods_violations):
