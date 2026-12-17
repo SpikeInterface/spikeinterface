@@ -9,7 +9,19 @@ Minor release with bug fixes
 
 core:
 
-* Fix: use ``zarr.storage.LocalStore()`` instead of ``str()`` (#4945)
+* Fix: use `zarr.storage.LocalStore()` instead of `str()` (#4945)
+
+preprocessing:
+
+* Add drop_page_cache preprocessor to keep binary recordings out of the page cache (#5024)
+
+sorters:
+
+* Dartsort: fix passing pre-computed `si_motion` (#4953)
+
+metrics:
+
+* Fix compute_amplitude_cutoffs() default num_histogram_bins left at 500  (#4943)
 
 
 Contributors:
