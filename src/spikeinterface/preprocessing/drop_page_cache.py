@@ -25,9 +25,9 @@ class DropPageCacheRecording(BasePreprocessor):
 
     def __init__(self, recording):
         assert hasattr(os, "posix_fadvise"), "drop_page_cache needs os.posix_fadvise, which is only available on Linux"
-        assert isinstance(recording, BinaryRecordingExtractor), (
-            "drop_page_cache must be applied directly on a BinaryRecordingExtractor"
-        )
+        assert isinstance(
+            recording, BinaryRecordingExtractor
+        ), "drop_page_cache must be applied directly on a BinaryRecordingExtractor"
 
         BasePreprocessor.__init__(self, recording)
         for parent_segment in recording.segments:
