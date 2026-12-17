@@ -1,10 +1,11 @@
+import warnings
+
 import numpy as np
 from spikeinterface.core.core_tools import define_function_handling_dict_from_class
 from spikeinterface.core.motion import Motion, ensure_time_bins
 from spikeinterface.preprocessing import get_spatial_interpolation_kernel
 from spikeinterface.preprocessing.basepreprocessor import BasePreprocessor, BasePreprocessorSegment
 from spikeinterface.preprocessing.filter import fix_dtype
-import warnings
 
 
 def compute_peak_displacements(peaks, motion, recording, peak_locations=None):
@@ -327,6 +328,10 @@ class InterpolateMotionRecording(BasePreprocessor):
         Similar to the previous arguments: interpolation_time_bin_centers_s will be constructed
         by bins spaced by interpolation_time_bin_size_s. This is ignored if interpolation_time_bin_centers_s
         or interpolation_time_bin_edges_s is supplied.
+    dtype : str or np.dtype, optional
+        The dtype of the corrected recording. If None, the recording's dtype is used.
+        Interpolation needs at least float32, so integer dtypes and float16 are
+        replaced by float32 with a warning.
     **spatial_interpolation_kwargs : dict
         Spatial interpolation kwargs for `interpolate_motion_on_traces`.
 
@@ -350,6 +355,7 @@ class InterpolateMotionRecording(BasePreprocessor):
         interpolation_time_bin_centers_s=None,
         interpolation_time_bin_edges_s=None,
         interpolation_time_bin_size_s=None,
+        dtype=None,
         **spatial_interpolation_kwargs,
     ):
         # assert recording.get_num_segments() == 1, "correct_motion() is only available for single-segment recordings"
@@ -398,11 +404,11 @@ class InterpolateMotionRecording(BasePreprocessor):
         else:
             raise ValueError("Wrong border_mode")
 
-        if recording.get_dtype().kind != "f":
-            recording = recording.astype("float32")
-            warnings.warn("Recording dtype changed to float32.", UserWarning)
-
-        dtype_ = fix_dtype(recording, None)
+        dtype_ = fix_dtype(recording, dtype)
+        # float16 is also kind "f", so the size is checked to require at least float32
+        if dtype_.kind != "f" or dtype_.itemsize < 4:
+            warnings.warn(f"interpolate_motion needs at least float32, using float32 instead of {dtype_}.")
+            dtype_ = np.dtype("float32")
         BasePreprocessor.__init__(self, recording, channel_ids=channel_ids, dtype=dtype_)
 
         if border_mode == "remove_channels":
