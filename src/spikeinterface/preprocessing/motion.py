@@ -631,9 +631,6 @@ def correct_motion(
         **job_kwargs,
     )
 
-    if recording.get_dtype().kind != "f":
-        recording = recording.astype("float32")
-
     recording_corrected = interpolate_motion(recording, motion, **interpolate_motion_kwargs)
 
     if not output_motion and not output_motion_info:
