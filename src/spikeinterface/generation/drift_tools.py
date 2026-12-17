@@ -382,7 +382,7 @@ class DriftingTemplates(Templates):
 
 
 def generate_drifting_templates_synthetic(
-    probe, unit_locations, displacements, sampling_frequency, generate_templates_kwargs, seed
+    probe, unit_locations, displacements, sampling_frequency, generate_templates_kwargs, seed, static_only=False
 ):
     """
     Generate synthetic drifting template by moving the location of the units.
@@ -402,7 +402,8 @@ def generate_drifting_templates_synthetic(
         Keyword arguments for `generate_templates` function.
     seed : int
         Random seed for reproducibility.
-
+    static_only : bool
+        Return only static templates
     Returns
     -------
     drifting_templates : DriftingTemplates
@@ -416,18 +417,19 @@ def generate_drifting_templates_synthetic(
         channel_locations, unit_locations, sampling_frequency=sampling_frequency, seed=seed, **generate_templates_kwargs
     )
 
-    num_displacement = displacements.shape[0]
-    templates_array_moved = np.zeros(shape=(num_displacement,) + templates_array.shape, dtype=templates_array.dtype)
-    for i in range(num_displacement):
-        unit_locations_moved = unit_locations.copy()
-        unit_locations_moved[:, :2] += displacements[i, :][np.newaxis, :]
-        templates_array_moved[i, :, :, :] = generate_templates(
-            channel_locations,
-            unit_locations_moved,
-            sampling_frequency=sampling_frequency,
-            seed=seed,
-            **generate_templates_kwargs,
-        )
+    if not static_only:
+        num_displacement = displacements.shape[0]
+        templates_array_moved = np.zeros(shape=(num_displacement,) + templates_array.shape, dtype=templates_array.dtype)
+        for i in range(num_displacement):
+            unit_locations_moved = unit_locations.copy()
+            unit_locations_moved[:, :2] += displacements[i, :][np.newaxis, :]
+            templates_array_moved[i, :, :, :] = generate_templates(
+                channel_locations,
+                unit_locations_moved,
+                sampling_frequency=sampling_frequency,
+                seed=seed,
+                **generate_templates_kwargs,
+            )
 
     ms_before = generate_templates_kwargs["ms_before"]
     nbefore = ms_to_samples(ms_before, sampling_frequency)
@@ -439,10 +441,12 @@ def generate_drifting_templates_synthetic(
         is_in_uV=True,
     )
 
-    drifting_templates = DriftingTemplates.from_static_templates(static_templates)
-
-    drifting_templates.templates_array_moved = templates_array_moved
-    drifting_templates.displacements = displacements
+    if not static_only:
+        drifting_templates = DriftingTemplates.from_static_templates(static_templates)
+        drifting_templates.templates_array_moved = templates_array_moved
+        drifting_templates.displacements = displacements
+    else:
+        drifting_templates = None
 
     return drifting_templates, static_templates
 
