@@ -159,7 +159,8 @@ def test_temporal_neighbors_preserve_order(monkeypatch):
     assert all(isinstance(index, np.integer) for row in neighbors for index in row)
     assert sample_indices.tobytes() == original_samples
     assert channel_indices.tobytes() == original_channel
-    
+
+
 def test_circus_omp_overlapping_spikes():
     # noiseless overlapping spikes, spaced so that re-fits reach spikes whose neighbours lie outside them,
     # where selecting a template twice at the same time loses or misfits a spike
