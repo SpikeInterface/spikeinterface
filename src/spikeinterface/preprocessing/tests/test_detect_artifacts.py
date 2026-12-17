@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 
 from spikeinterface.core import NumpyRecording
@@ -328,6 +330,7 @@ def test_detect_saturation_signed():
 
 def test_detect_and_remove_artifacts():
     import scipy.signal
+    from spikeinterface.core import load
 
     num_chans = 32
     sampling_frequency = 30000
@@ -364,6 +367,34 @@ def test_detect_and_remove_artifacts():
     assert traces[sat_start + 100, 0] == 0, "Saturated samples should be zeroed"
     assert traces[0, 0] != 0, "Non-saturated samples should not be zeroed"
 
+    # noise mode on an int16 recording
+    filled = detect_and_remove_artifacts(
+        recording,
+        method="saturation",
+        method_kwargs=dict(saturation_threshold_uV=sat_value * 0.98),
+        job_kwargs=job_kwargs,
+        mode="noise",
+    )
+    assert filled.get_traces().dtype == recording.dtype
+
+    # a wider taper reaches samples that the default one (7 samples) leaves untouched
+    tapered = detect_and_remove_artifacts(
+        recording,
+        method="saturation",
+        method_kwargs=dict(saturation_threshold_uV=sat_value * 0.98),
+        job_kwargs=job_kwargs,
+        mode="apodization",
+        apodization_samples=101,
+    )
+    assert np.all(tapered.get_traces(start_frame=sat_start - 50, end_frame=sat_start - 49) == 0)
+    # recordings saved before 0.107.0 store the taper length as `apodization`
+    old_dict = tapered.to_dict()
+    old_dict["kwargs"]["apodization"] = old_dict["kwargs"].pop("apodization_samples")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        reloaded = load(old_dict)
+    assert np.array_equal(reloaded.get_traces(), tapered.get_traces())
+
     # recording_to_detect: detect on raw recording, silence a separate (processed) recording
     # We use the same recording here just to exercise the code path
     cleaned_with_detect = detect_and_remove_artifacts(
@@ -374,6 +405,16 @@ def test_detect_and_remove_artifacts():
         job_kwargs=job_kwargs,
     )
     assert np.array_equal(cleaned.get_traces(), cleaned_with_detect.get_traces())
+
+    # without a seed, a copy rebuilt from the recording's dict generates the same noise
+    filled = detect_and_remove_artifacts(
+        recording.astype("float32"),
+        method="saturation",
+        method_kwargs=dict(saturation_threshold_uV=sat_value * 0.98),
+        job_kwargs=job_kwargs,
+        mode="noise",
+    )
+    assert np.array_equal(filled.get_traces(), load(filled.to_dict()).get_traces())
 
 
 def test_detect_and_remove_artifacts_json_roundtrip(tmp_path):

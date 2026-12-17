@@ -464,6 +464,23 @@ def test_shift_times_with_None_as_t_start():
     assert recording.get_start_time() == 1.0
 
 
+def test_times_kwargs_preserved_after_reload(tmp_path):
+    """Times modified in memory must survive multiple to_dict()/load() round trips,
+    also when the recording is the parent of another one."""
+    recording = generate_recording(num_channels=4, durations=[1.0])
+    times = 10.0 + np.arange(recording.get_num_samples()) / recording.sampling_frequency
+    recording.set_times(times)
+    # the saved folder stores the time vector, which reset_times() must override
+    recording = recording.save(folder=tmp_path / "rec")
+    recording.reset_times()
+
+    loaded = si.load(recording.to_dict(recursive=True))
+    child = loaded.select_channels(loaded.channel_ids[:2])
+    reloaded = si.load(child.to_dict(recursive=True))
+    assert not reloaded.has_time_vector(0)
+    assert reloaded.get_start_time(0) == 0.0
+
+
 def test_get_times_with_time_vector_slicing():
     sampling_frequency = 10_000.0
     recording = generate_recording(durations=[1.0], num_channels=3, sampling_frequency=sampling_frequency)
@@ -545,6 +562,15 @@ class TestSortingTimeNoRecording:
         sorting.shift_times(shift=5.0)
         spike_times = sorting.get_unit_spike_train(unit_id, segment_index=0, return_times=True)
         assert np.allclose(spike_times, original_times + 5.0)
+
+    def test_time_to_sample_index_array(self):
+        """Without a recording, time_to_sample_index must accept arrays, as it does with one."""
+        sorting = generate_sorting(num_units=5, durations=[10], t_starts=[100.0])
+        unit_id = sorting.unit_ids[0]
+        spike_frames = sorting.get_unit_spike_train(unit_id, segment_index=0)
+        spike_times = sorting.get_unit_spike_train(unit_id, segment_index=0, return_times=True)
+
+        assert np.array_equal(sorting.time_to_sample_index(spike_times, segment_index=0), spike_frames)
 
 
 class TestSortingTimeWithRecording:
