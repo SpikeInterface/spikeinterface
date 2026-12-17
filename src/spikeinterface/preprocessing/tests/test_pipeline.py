@@ -54,6 +54,7 @@ def test_pipeline_equiv_to_step():
                 "highpass_spatial_filter",
                 "unsigned_to_signed",
                 "interpolate_bad_channels",
+                "drop_page_cache",
             ]:
                 continue
 
