@@ -172,6 +172,17 @@ def test_channel_aggregation_preserve_ids():
     assert list(aggregated_recording.get_channel_ids()) == ["a", "b", "c", "d", "e"]
 
 
+def test_channel_aggregation_keeps_requested_channel_order():
+    recording1 = generate_recording(num_channels=3, durations=[1], set_probe=False)
+    recording2 = generate_recording(num_channels=2, durations=[1], set_probe=False)
+    aggregated_recording = aggregate_channels([recording1, recording2])
+
+    # requested channels alternate between the two source recordings
+    channel_ids = aggregated_recording.channel_ids[[3, 0, 4, 2]]
+    traces = aggregated_recording.get_traces(channel_ids=channel_ids, end_frame=100)
+    assert np.array_equal(traces, aggregated_recording.get_traces(end_frame=100)[:, [3, 0, 4, 2]])
+
+
 def test_aggregation_labeling_for_lists():
     """Aggregated lists of recordings get different labels depending on their underlying `property`s"""
 
