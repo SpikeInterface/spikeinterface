@@ -246,8 +246,12 @@ and is not well suited for high-density probes.
 
 .. code-block:: python
 
-    similarity = sorting_analyzer.compute(input="template_similarity", method='cosine_similarity')
+    similarity = sorting_analyzer.compute(input="template_similarity", method='l1')
 
+There are several methods available: ``l1``, ``l2``, ``cosine`` and ``slay_autoencoder``.
+The ``slay_autoencoder`` implements the similarity from [Koukuntla]_: an autoencoder is trained on the spike waveforms
+and the similarity is computed from the distance between unit centroids in the latent space, scaled by the units' spreads
+and penalized by mismatched amplitude decay across channels.
 
 For more information, see :py:func:`~spikeinterface.postprocessing.compute_template_similarity`
 
