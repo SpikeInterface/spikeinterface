@@ -430,3 +430,11 @@ if __name__ == "__main__":
     # test_run_node_pipeline(folder)
 
     test_skip_after_n_peaks_and_recording_slices()
+
+
+def test_run_node_pipeline_no_peaks():
+    recording, _ = generate_ground_truth_recording(num_channels=4, num_units=2, durations=[2.0])
+    peak_retriever = PeakRetriever(recording, np.zeros(0, dtype=spike_peak_dtype))
+    nodes = [peak_retriever, AmplitudeExtractionNode(recording, parents=[peak_retriever], param0=6.6)]
+    out = run_node_pipeline(recording, nodes, dict(chunk_duration="0.5s", n_jobs=1), squeeze_output=True)
+    assert out.size == 0

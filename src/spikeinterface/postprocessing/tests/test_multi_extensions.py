@@ -373,6 +373,22 @@ def get_extension_data_for_units(sorting_analyzer, data, unit_ids, ext_data_type
         return data.loc[unit_ids].dropna()
 
 
+@pytest.mark.parametrize("format", ["memory", "binary_folder", "zarr"])
+def test_spike_vector_extensions_with_no_unit(format, tmp_path):
+    recording, sorting = generate_ground_truth_recording(durations=[5.0, 3.0], num_units=3, num_channels=8)
+    folder = None if format == "memory" else tmp_path / "analyzer"
+    analyzer = create_sorting_analyzer(sorting.select_units([]), recording, format=format, folder=folder)
+    analyzer.compute(["random_spikes", "noise_levels", "templates"])
+
+    # these used to fail when there were no spikes
+    extensions = ["spike_amplitudes", "spike_locations", "amplitude_scalings"]
+    analyzer.compute(extensions)
+    if folder is not None:
+        analyzer = load_sorting_analyzer(analyzer.folder)
+    for extension in extensions:
+        assert analyzer.get_extension(extension).get_data().shape == (0,)
+
+
 if __name__ == "__main__":
     dataset = get_dataset_to_merge()
     test_SortingAnalyzer_merge_all_extensions(dataset, False)
