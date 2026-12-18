@@ -242,18 +242,25 @@ class ChannelsAggregationRecordingSegment(BaseRecordingSegment):
                 step = channel_indices.step if channel_indices.step is not None else 1
                 channel_indices = list(range(channel_indices.start, channel_indices.stop, step))
             recording_id_channels_map = {}
-            for channel_idx in channel_indices:
+            recording_id_positions_map = {}
+            for position, channel_idx in enumerate(channel_indices):
                 recording_id = self._channel_map[channel_idx]["recording_id"]
                 channel_index_recording = self._channel_map[channel_idx]["channel_index"]
                 if recording_id not in recording_id_channels_map:
                     recording_id_channels_map[recording_id] = []
+                    recording_id_positions_map[recording_id] = []
                 recording_id_channels_map[recording_id].append(channel_index_recording)
+                recording_id_positions_map[recording_id].append(position)
             for recording_id, channel_indices_recording in recording_id_channels_map.items():
                 segment = self._parent_segments[recording_id]
                 traces_recording = segment.get_traces(
                     channel_indices=channel_indices_recording, start_frame=start_frame, end_frame=end_frame
                 )
                 traces.append(traces_recording)
+            # traces are grouped by source recording: put the columns back in the requested order
+            positions = np.concatenate(list(recording_id_positions_map.values()))
+            if np.any(positions[1:] < positions[:-1]):
+                return np.concatenate(traces, axis=1)[:, np.argsort(positions)]
         else:
             for segment in self._parent_segments:
                 traces_all_recording = segment.get_traces(
