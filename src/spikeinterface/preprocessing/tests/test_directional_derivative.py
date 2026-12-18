@@ -43,6 +43,19 @@ def test_directional_derivative():
     traces = rec_x_ddy.get_traces()
     assert (traces == 0).all()
 
+    # a subset of channels gives the matching columns of the full traces
+    rec_2cols = NumpyRecording(rec**2, 10)
+    geom_2cols = np.zeros((10, 2), dtype="float32")
+    geom_2cols[:, 0] = np.arange(10) % 2
+    geom_2cols[:, 1] = np.arange(10) // 2
+    rec_2cols.set_dummy_probe_from_locations(geom_2cols)
+    rec_2cols_ddy = directional_derivative(rec_2cols)
+    full_traces = rec_2cols_ddy.get_traces()
+    channel_indices = [7, 0, 3]
+    channel_ids = rec_2cols_ddy.channel_ids[channel_indices]
+    traces = rec_2cols_ddy.get_traces(channel_ids=channel_ids)
+    np.testing.assert_array_equal(traces, full_traces[:, channel_indices])
+
 
 if __name__ == "__main__":
     test_directional_derivative()

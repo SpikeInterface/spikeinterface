@@ -140,7 +140,7 @@ class PyKilosortSorter(BaseSorter):
 
     @classmethod
     def _setup_recording(cls, recording, sorter_output_folder, params, verbose):
-        if not recording.binary_compatible_with(time_axis=0, file_paths_length=1):
+        if not recording.binary_compatible_with(time_axis=0, file_paths_length=1, file_offset=0):
             # local copy needed
             write_binary_recording(
                 recording,
@@ -154,7 +154,7 @@ class PyKilosortSorter(BaseSorter):
 
         recording = cls.load_recording_from_folder(sorter_output_folder.parent, with_warnings=False)
 
-        if not recording.binary_compatible_with(time_axis=0, file_paths_length=1):
+        if not recording.binary_compatible_with(time_axis=0, file_paths_length=1, file_offset=0):
             # saved by setup recording
             dat_path = sorter_output_folder / "recording.dat"
         else:

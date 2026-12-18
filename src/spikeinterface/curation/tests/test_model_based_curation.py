@@ -218,3 +218,47 @@ def test_exception_raised_when_metric_params_not_equal(sorting_analyzer_for_unit
     model, model_info = load_model(model_folder=trained_pipeline_path, trust_model=True)
     model_based_classification = ModelBasedClassification(sorting_analyzer_for_unitrefine_curation, model)
     model_based_classification._check_params_for_classification(enforce_metric_params=True, model_info=model_info)
+
+
+def test_load_model_saved_with_older_sklearn_and_predict():
+    """Models saved with scikit-learn < 1.10 must still load and predict with scikit-learn >= 1.10
+    (the `Tree` constructor and node layout changed)."""
+    model, model_info = load_model(repo_id="SpikeInterface/UnitRefine_sua_mua_classifier", trust_model=True)
+    n_features = model.n_features_in_
+    probabilities = model.predict_proba(np.random.default_rng(0).random((5, n_features)))
+    assert probabilities.shape == (5, 2)
+
+
+def test_warning_for_model_saved_with_older_sklearn():
+    from spikeinterface.curation.model_based_curation import _warn_if_model_saved_with_older_sklearn
+
+    with pytest.warns(UserWarning, match="scikit-learn 0.1.0"):
+        _warn_if_model_saved_with_older_sklearn({"requirements": {"scikit-learn": "0.1.0"}})
+
+
+def test_patch_loaded_model_attributes_reaches_all_trees():
+    """Trees saved with scikit-learn < 1.10 have no `is_categorical_`: it must be added to every tree of the model,
+    including the 2D array of trees of GradientBoosting and a tree that is the model itself."""
+    from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import Pipeline
+    from sklearn.tree import DecisionTreeClassifier
+    from spikeinterface.curation.model_based_curation import _patch_loaded_model_attributes
+
+    rng = np.random.default_rng(0)
+    X = rng.random((60, 4))
+    y = (X[:, 0] > 0.5).astype(int)
+    for classifier in [GradientBoostingClassifier(n_estimators=5), RandomForestClassifier(n_estimators=5)]:
+        model = Pipeline([("imputer", SimpleImputer()), ("classifier", classifier)]).fit(X, y)
+        trees = list(np.ravel(model[-1].estimators_))
+        for tree in trees:
+            if hasattr(tree, "is_categorical_"):
+                del tree.is_categorical_
+        _patch_loaded_model_attributes(model)
+        assert all(hasattr(tree, "is_categorical_") for tree in trees)
+
+    tree = DecisionTreeClassifier().fit(X, y)
+    if hasattr(tree, "is_categorical_"):
+        del tree.is_categorical_
+    _patch_loaded_model_attributes(tree)
+    assert hasattr(tree, "is_categorical_")

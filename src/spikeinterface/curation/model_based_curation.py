@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import warnings
+from contextlib import contextmanager
 from packaging.version import parse
 from copy import deepcopy
 
@@ -416,24 +417,92 @@ def _load_model_from_huggingface(repo_id=None, model_name=None, trust_model=Fals
     return model, model_info
 
 
-def _patch_sklearn_imputer_compatibility(model):
-    """Fix SimpleImputer attribute rename from _fill_dtype (sklearn<1.5) to _fit_dtype (sklearn>=1.5)."""
+@contextmanager
+def _patch_skops_tree_construction():
+    """
+    scikit-learn 1.10 changed `Tree.__init__` (new `n_categories` argument), the layout of the `nodes` array and
+    added `is_categorical_` to tree estimators, so models saved with older versions cannot be loaded by skops.
+    While active, tree nodes in old format are converted on loading. Does nothing for older scikit-learn.
+    """
+    import sklearn
+    import skops.io._sklearn as skops_sklearn
+    from sklearn.tree._tree import Tree
+
+    if parse(sklearn.__version__).release[:2] < (1, 10):
+        yield  # old format: nothing to patch
+        return
+
+    original_construct = skops_sklearn.TreeNode._construct
+
+    def _construct(self):
+        args = self.children["args"].construct()
+        attrs = self.children["attrs"].construct()
+        if len(args) == 3:
+            args = (*args, np.full(args[0], -1, dtype=np.intp))  # n_categories: all features numeric
+            old_nodes = attrs["nodes"]
+            nodes = np.zeros(old_nodes.shape, dtype=Tree(*args).__getstate__()["nodes"].dtype)
+            for name in old_nodes.dtype.names:
+                nodes[name] = old_nodes[name]
+            nodes["split_kind"][old_nodes["left_child"] == -1] = -1  # SPLIT_LEAF, as in sklearn>=1.10
+            attrs = {**attrs, "nodes": nodes}
+        tree = Tree(*args)
+        tree.__setstate__(attrs)
+        return tree
+
+    skops_sklearn.TreeNode._construct = _construct
+    try:
+        yield
+    finally:
+        skops_sklearn.TreeNode._construct = original_construct
+
+
+def _warn_if_model_saved_with_older_sklearn(model_info):
+    """Warn if the model was saved with an older scikit-learn than the installed one."""
+    import sklearn
+
+    saved_version = (model_info or {}).get("requirements", {}).get("scikit-learn")
+    if saved_version is not None and parse(saved_version).release[:2] < parse(sklearn.__version__).release[:2]:
+        warnings.warn(
+            f"The model was saved with scikit-learn {saved_version}, but scikit-learn {sklearn.__version__} is "
+            "installed. Loading is patched for compatibility, but consider retraining the model or re-saving it "
+            "with the installed version."
+        )
+
+
+def _patch_loaded_model_attributes(model):
+    """Add attributes introduced by newer scikit-learn to models saved with older versions:
+    SimpleImputer `_fill_dtype` -> `_fit_dtype` (sklearn>=1.5) and trees' `is_categorical_` (sklearn>=1.10)."""
     from sklearn.impute import SimpleImputer
+    from sklearn.tree import BaseDecisionTree
 
-    steps_to_check = []
-    if hasattr(model, "steps"):
-        steps_to_check = [step for _, step in model.steps]
+    if isinstance(model, BaseDecisionTree):
+        if not hasattr(model, "is_categorical_"):
+            model.is_categorical_ = None
+    elif isinstance(model, SimpleImputer):
+        if hasattr(model, "_fill_dtype") and not hasattr(model, "_fit_dtype"):
+            model._fit_dtype = model._fill_dtype
+        elif hasattr(model, "_fit_dtype") and not hasattr(model, "_fill_dtype"):
+            model._fill_dtype = model._fit_dtype
+    elif hasattr(model, "steps"):
+        for _, step in model.steps:
+            _patch_loaded_model_attributes(step)
     elif hasattr(model, "estimators_"):
-        steps_to_check = list(model.estimators_)
+        estimators = model.estimators_
+        if isinstance(estimators, np.ndarray):
+            # GradientBoosting stores a 2D array of trees: ravel it so that each tree is visited, not the array rows
+            estimators = estimators.ravel()
+        for estimator in estimators:
+            _patch_loaded_model_attributes(estimator)
 
-    for step in steps_to_check:
-        if hasattr(step, "steps"):
-            _patch_sklearn_imputer_compatibility(step)
-        elif isinstance(step, SimpleImputer):
-            if hasattr(step, "_fill_dtype") and not hasattr(step, "_fit_dtype"):
-                step._fit_dtype = step._fill_dtype
-            elif hasattr(step, "_fit_dtype") and not hasattr(step, "_fill_dtype"):
-                step._fill_dtype = step._fit_dtype
+
+def _load_skops_for_older_sklearn_versions(skops_file, trusted=None):
+    """Load a skops file, patching models saved with an older scikit-learn than the installed one."""
+    import skops.io as skio
+
+    with _patch_skops_tree_construction():
+        model = skio.load(skops_file, trusted=trusted)
+    _patch_loaded_model_attributes(model)
+    return model
 
 
 def _load_model_from_folder(model_folder=None, model_name=None, trust_model=False, trusted=None):
@@ -472,8 +541,7 @@ def _load_model_from_folder(model_folder=None, model_name=None, trust_model=Fals
         untrusted = skio.get_untrusted_types(file=skops_file)
         trusted = untrusted
 
-    model = skio.load(skops_file, trusted=trusted)
-    _patch_sklearn_imputer_compatibility(model)
+    model = _load_skops_for_older_sklearn_versions(skops_file, trusted=trusted)
 
     model_info_path = folder / "model_info.json"
     if not model_info_path.is_file():
@@ -482,6 +550,7 @@ def _load_model_from_folder(model_folder=None, model_name=None, trust_model=Fals
     else:
         model_info = json.load(open(model_info_path))
 
+    _warn_if_model_saved_with_older_sklearn(model_info)
     model_info = _handle_backwards_compatibility_metric_params(model_info)
 
     return model, model_info

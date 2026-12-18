@@ -385,6 +385,25 @@ def test_detect_peaks_matched_filtering(recording, job_kwargs):
     # @pierre there is no garanty that both have more peaks, because positive peaks can eliminate negative peaks!!
     # assert len(peaks_mf_both) > len(peaks_mf_neg)
 
+    # the peaks must not depend on the chunk size, including the peaks close to the chunk borders
+    method_kwargs = dict(
+        peak_sign="both",
+        prototype=prototype,
+        ms_before=1.0,
+        random_chunk_kwargs=dict(num_chunks_per_segment=5, seed=0),
+    )
+    peaks_by_chunk_size = [
+        detect_peaks(
+            recording,
+            method="matched_filtering",
+            method_kwargs=method_kwargs,
+            job_kwargs=dict(job_kwargs, chunk_size=chunk_size),
+        )
+        for chunk_size in (10000, 1000)
+    ]
+    peaks_by_chunk_size = [np.sort(peaks, order=["sample_index", "channel_index"]) for peaks in peaks_by_chunk_size]
+    assert np.array_equal(peaks_by_chunk_size[0], peaks_by_chunk_size[1])
+
     DEBUG = False
     # DEBUG = True
     if DEBUG:
