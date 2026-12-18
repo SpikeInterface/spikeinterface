@@ -1117,8 +1117,8 @@ class NwbRecordingExtractor(BaseRecording):
         self.add_recording_segment(recording_segment)
 
         # fetch and add main recording properties (gains/offsets are cast to uV here)
-        gains_to_uV = self._reader.gain_to_volts() * 1e6
-        offsets_to_uV = self._reader.offset_to_volts() * 1e6
+        gains_to_uV = np.asarray(self._reader.gain_to_volts(), dtype="float64") * 1e6
+        offsets_to_uV = np.asarray(self._reader.offset_to_volts(), dtype="float64") * 1e6
         self.set_channel_gains(gains_to_uV)
         self.set_channel_offsets(offsets_to_uV)
         locations = self._reader.locations()
