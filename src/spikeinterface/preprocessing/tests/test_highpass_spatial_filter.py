@@ -7,6 +7,7 @@ import spikeinterface.core as si
 import spikeinterface.preprocessing as spre
 import spikeinterface.extractors as se
 from spikeinterface.core import generate_recording, NumpyRecording
+import importlib
 import importlib.util
 
 ON_GITHUB = bool(os.getenv("GITHUB_ACTIONS"))
@@ -121,6 +122,57 @@ def test_highpass_spatial_filter_with_dead_channels():
     filtered = spre.highpass_spatial_filter(rec_with_dead, n_channel_pad=2)
     result = filtered.get_traces()
     assert result.shape == traces.shape
+
+
+@pytest.mark.parametrize("n_channel_pad", [0, 31])
+@pytest.mark.parametrize("n_channel_taper", [0, 5])
+@pytest.mark.parametrize("apply_agc", [True, False])
+def test_filter_matrix_matches_scipy_filter(monkeypatch, n_channel_pad, n_channel_taper, apply_agc):
+    """
+    The spatial filter is applied as one precomputed matrix along the channel axis. Check it against
+    running the scipy filter along every sample, which is still used for very wide recordings.
+    """
+    # `spikeinterface.preprocessing.highpass_spatial_filter` is the function, so get the module by name
+    hsf_module = importlib.import_module("spikeinterface.preprocessing.highpass_spatial_filter")
+
+    rec = generate_recording(num_channels=64, durations=[1.0], seed=0)
+    kwargs = dict(n_channel_pad=n_channel_pad, n_channel_taper=n_channel_taper, apply_agc=apply_agc, dtype="float64")
+
+    rec_matrix = spre.highpass_spatial_filter(rec, **kwargs)
+    assert rec_matrix.segments[0].spatial_filter_matrix is not None
+
+    monkeypatch.setattr(hsf_module, "MAX_CHANNELS_FOR_FILTER_MATRIX", 0)
+    rec_scipy = spre.highpass_spatial_filter(rec, rms_values=rec_matrix._kwargs["rms_values"], **kwargs)
+    assert rec_scipy.segments[0].spatial_filter_matrix is None
+
+    traces_matrix = rec_matrix.get_traces(start_frame=1000, end_frame=20000)
+    traces_scipy = rec_scipy.get_traces(start_frame=1000, end_frame=20000)
+    scale = np.abs(traces_scipy).max()
+    assert scale > 0
+    # the scipy path filters in single precision when there is no taper, so compare at that level
+    np.testing.assert_allclose(traces_matrix, traces_scipy, rtol=0, atol=1e-5 * scale)
+
+
+def test_agc_with_and_without_dead_channels():
+    """agc takes a shortcut when no channel is dead. Both branches must divide by max(epsilon, gain)."""
+    from scipy.signal import fftconvolve
+    from spikeinterface.preprocessing.highpass_spatial_filter import agc
+
+    rng = np.random.default_rng(0)
+    window = np.hanning(101)
+    window /= window.sum()
+    epsilons = np.full(8, 1e-3)
+
+    for dead in ([], [2, 5]):
+        traces = rng.normal(size=(2000, 8)).astype("float32")
+        traces[:, dead] = 0
+        gain_expected = fftconvolve(np.abs(traces), window[:, None], mode="same", axes=0)
+        expected = traces / np.maximum(epsilons, gain_expected)
+        expected[:, dead] = 0
+
+        out, gain = agc(traces.copy(), window=window, epsilons=epsilons)
+        np.testing.assert_array_equal(gain, gain_expected)
+        np.testing.assert_allclose(out, expected, rtol=1e-6)
 
 
 @pytest.mark.parametrize("dtype", [np.int16, np.float32, np.float64])
