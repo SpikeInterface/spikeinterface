@@ -741,29 +741,35 @@ def do_confusion_matrix(event_counts1, event_counts2, match_12, match_event_coun
     N1 = len(unit1_ids)
     N2 = len(unit2_ids)
 
-    matched_units1 = match_12[match_12 != -1].index
-    matched_units2 = match_12[match_12 != -1].values
+    is_unmatched = np.array([v == -1 or v == "" for v in match_12], dtype=bool)
+    matched_units1 = match_12.index[~is_unmatched]
+    matched_units2 = list(dict.fromkeys(match_12.iloc[~is_unmatched]))
 
-    unmatched_units1 = match_12[match_12 == -1].index
-    unmatched_units2 = unit2_ids[~np.isin(unit2_ids, matched_units2)]
+    unmatched_units1 = match_12.index[is_unmatched]
+    matched_units2_set = set(matched_units2)
+    unmatched_units2 = [u2 for u2 in unit2_ids if u2 not in matched_units2_set]
 
-    ordered_units1 = np.hstack([matched_units1, unmatched_units1])
-    ordered_units2 = np.hstack([matched_units2, unmatched_units2])
+    ordered_units1 = list(matched_units1) + list(unmatched_units1)
+    ordered_units2 = matched_units2 + unmatched_units2
 
     import pandas as pd
 
     conf_matrix = pd.DataFrame(
         np.zeros((N1 + 1, N2 + 1), dtype=int),
-        index=list(ordered_units1) + ["FP"],
-        columns=list(ordered_units2) + ["FN"],
+        index=ordered_units1 + ["FP"],
+        columns=ordered_units2 + ["FN"],
     )
 
+    matched_counts2 = {u2: 0 for u2 in matched_units2}
     for u1 in matched_units1:
         u2 = match_12[u1]
         num_match = match_event_count.at[u1, u2]
         conf_matrix.at[u1, u2] = num_match
         conf_matrix.at[u1, "FN"] = event_counts1.at[u1] - num_match
-        conf_matrix.at["FP", u2] = event_counts2.at[u2] - num_match
+        matched_counts2[u2] += num_match
+
+    for u2, matched_total in matched_counts2.items():
+        conf_matrix.at["FP", u2] = max(0, event_counts2.at[u2] - matched_total)
 
     for u1 in unmatched_units1:
         conf_matrix.at[u1, "FN"] = event_counts1.at[u1]
