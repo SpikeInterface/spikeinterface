@@ -11,7 +11,7 @@ def test_compute_pc_metrics_multi_processing(small_sorting_analyzer, tmp_path):
     metric_names = get_quality_pca_metric_list()
     metric_params = dict(nn_advanced=dict(seed=2308))
     res1 = compute_quality_metrics(
-        sorting_analyzer, metric_names=metric_names, n_jobs=1, progress_bar=True, seed=1205, metric_params=metric_params
+        sorting_analyzer, metric_names=metric_names, n_jobs=1, progress_bar=True, metric_params=metric_params
     )
 
     # this should raise a warning, since nn_advanced can be parallelized only if not in memory
@@ -21,7 +21,6 @@ def test_compute_pc_metrics_multi_processing(small_sorting_analyzer, tmp_path):
             metric_names=metric_names,
             n_jobs=2,
             progress_bar=True,
-            seed=1205,
             metric_params=metric_params,
         )
 
@@ -35,7 +34,6 @@ def test_compute_pc_metrics_multi_processing(small_sorting_analyzer, tmp_path):
             metric_names=metric_names,
             n_jobs=2,
             progress_bar=True,
-            seed=1205,
             metric_params=metric_params,
         )
 
@@ -74,7 +72,6 @@ def test_compute_pc_metrics_lazy_loading(small_sorting_analyzer, tmp_path):
         sorting_analyzer_saved,
         metric_names=metric_names,
         n_jobs=2,
-        seed=1205,
         metric_params=metric_params,
     )
 
@@ -85,7 +82,6 @@ def test_compute_pc_metrics_lazy_loading(small_sorting_analyzer, tmp_path):
         sorting_analyzer_lazy,
         metric_names=metric_names,
         n_jobs=2,
-        seed=1205,
         metric_params=metric_params,
     )
 
@@ -102,7 +98,7 @@ def test_compute_pc_metrics_lazy_loading(small_sorting_analyzer, tmp_path):
     # the eager computation above already did this (analyzer is not lazy), so reset first.
     sorting_analyzer_saved.delete_extension("quality_metrics")
     sorting_analyzer_lazy2 = load_sorting_analyzer(tmp_path / "analyzer_lazy", format="auto", lazy=True)
-    sorting_analyzer_lazy2.compute("quality_metrics", metric_names=metric_names, seed=1205, metric_params=metric_params)
+    sorting_analyzer_lazy2.compute("quality_metrics", metric_names=metric_names, metric_params=metric_params)
     reloaded = load_sorting_analyzer(tmp_path / "analyzer_lazy", format="auto", lazy=True)
     assert reloaded.has_extension("quality_metrics")
 
@@ -112,7 +108,7 @@ def test_compute_pc_metrics_lazy_loading(small_sorting_analyzer, tmp_path):
         tmp_path / "analyzer_lazy", format="auto", lazy=True, read_only=True
     )
     sorting_analyzer_lazy_ro.compute(
-        "quality_metrics", metric_names=metric_names, seed=1205, metric_params=metric_params, save=True
+        "quality_metrics", metric_names=metric_names, metric_params=metric_params, save=True
     )
     reloaded = load_sorting_analyzer(tmp_path / "analyzer_lazy", format="auto", lazy=True)
     assert not reloaded.has_extension("quality_metrics")
