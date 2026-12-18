@@ -145,6 +145,9 @@ class PeakRetriever(PeakSource):
     def get_dtype(self):
         return base_peak_dtype
 
+    def get_num_peaks(self):
+        return self._peaks.size
+
     def get_peak_slice(self, segment_index, start_frame, end_frame, max_margin):
         if self.segment_slices is not None:
             sl = self.segment_slices[segment_index]
@@ -270,6 +273,9 @@ class SpikeRetriever(PeakSource):
 
     def get_dtype(self):
         return self._dtype
+
+    def get_num_peaks(self):
+        return self.spike_vector.size
 
     def get_peak_slice(self, segment_index, start_frame, end_frame, max_margin):
         if self.include_spikes_in_margin:
@@ -777,8 +783,8 @@ def _init_peak_pipeline(time_series, nodes, skip_after_n_peaks_per_worker):
     worker_ctx["skip_after_n_peaks_per_worker"] = skip_after_n_peaks_per_worker
     worker_ctx["num_peaks"] = 0
     # e.g. a sorting with no units
-    spike_retrievers = find_parents_of_type(nodes, SpikeRetriever)
-    worker_ctx["no_spikes"] = len(spike_retrievers) > 0 and all(r.spike_vector.size == 0 for r in spike_retrievers)
+    peak_retrievers = find_parents_of_type(nodes, (SpikeRetriever, PeakRetriever))
+    worker_ctx["no_peaks"] = len(peak_retrievers) > 0 and all(r.get_num_peaks() == 0 for r in peak_retrievers)
     return worker_ctx
 
 
@@ -793,13 +799,13 @@ def _compute_peak_pipeline_chunk(segment_index, start_frame, end_frame, worker_c
     # get peak slices once for all retrievers
     peak_slice_by_retriever = {}
     for retriever in retrievers:
-        peak_slice = i0, i1 = retriever.get_peak_slice(segment_index, start_frame, end_frame, max_margin)
+        peak_slice = retriever.get_peak_slice(segment_index, start_frame, end_frame, max_margin)
         peak_slice_by_retriever[retriever] = peak_slice
 
     if len(peak_slice_by_retriever) > 0:
         # in this case the retrievers could have no peaks, so we test if any spikes are in the chunk
         load_trace_and_compute = any(i0 < i1 for i0, i1 in peak_slice_by_retriever.values())
-        if worker_ctx["no_spikes"] and segment_index == 0 and start_frame == 0:
+        if worker_ctx["no_peaks"] and segment_index == 0 and start_frame == 0:
             # an empty sorting would skip every chunk and the extension data would never be created,
             # the first chunk is enough to get the empty arrays
             load_trace_and_compute = True
