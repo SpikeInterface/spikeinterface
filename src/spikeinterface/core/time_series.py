@@ -391,9 +391,11 @@ def _searchsorted_right_lazy(time_vector: TimeVector, time_s: float | np.ndarray
 
     ``time_s`` may be a scalar or a 1-D array; the return shape matches it.
     """
+    # pass `hi` explicitly: zarr>=3 arrays do not implement `__len__`
+    n = time_vector.shape[0]
     if np.ndim(time_s) == 0:
-        return np.int64(bisect_right(time_vector, time_s))
-    return np.array([bisect_right(time_vector, t) for t in time_s], dtype=np.int64)
+        return np.int64(bisect_right(time_vector, time_s, 0, n))
+    return np.array([bisect_right(time_vector, t, 0, n) for t in time_s], dtype=np.int64)
 
 
 class TimeSeriesSegment(BaseSegment):
