@@ -130,14 +130,16 @@ This metric includes the number of positive and negative peaks in the waveform:
 
 For recordings with a large number of channels, it can be useful to compute
 multi-channel metrics that take into account the spatial distribution of the
-template across the probe (these are computed by default if the number of channels
-is greater than 64, but can be forced on or off with the :code:`include_multi_channel_metrics`
-parameter).
+template across the probe. These are computed by default when :code:`metric_names`
+is :code:`None` and the number of channels is at least 64, or can be requested
+explicitly via :code:`metric_names`:
 
 
 .. code-block:: python
 
-    tm = sorting_analyzer.compute(input="template_metrics", include_multi_channel_metrics=True)
+    from spikeinterface.metrics import get_template_metric_list
+
+    tm = sorting_analyzer.compute(input="template_metrics", metric_names=get_template_metric_list())
 
 
 These are the multi-channel metrics that can be computed:

@@ -1,6 +1,7 @@
 import pytest
 
 from spikeinterface.curation import unitrefine_label_units
+from spikeinterface.metrics import get_template_metric_list
 
 
 def test_unitrefine_label_units_hf(sorting_analyzer_for_unitrefine_curation):
@@ -8,7 +9,7 @@ def test_unitrefine_label_units_hf(sorting_analyzer_for_unitrefine_curation):
     sorting_analyzer_for_unitrefine_curation.compute(
         {
             "spike_amplitudes": {},
-            "template_metrics": {"include_multi_channel_metrics": True},
+            "template_metrics": {"metric_names": get_template_metric_list()},
             "quality_metrics": {},
         }
     )
