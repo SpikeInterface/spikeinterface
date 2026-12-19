@@ -1426,9 +1426,22 @@ class BaseMetricExtension(AnalyzerExtension):
         # append the metrics which were previously computed
         for metric_name in set(existing_metrics).difference(metrics_to_compute):
             metric = self.get_metric_by_name(metric_name)
+            old_metrics = extension.data["metrics"]
+            missing_columns = []
             # some metrics names produce data columns with other names. This deals with that.
             for column_name in metric.metric_columns:
-                computed_metrics[column_name] = extension.data["metrics"][column_name]
+                if column_name in old_metrics.columns:
+                    computed_metrics[column_name] = old_metrics[column_name]
+                else:
+                    # saved by an older version of SpikeInterface that did not have this column
+                    computed_metrics[column_name] = np.nan
+                    missing_columns.append(column_name)
+            if len(missing_columns) > 0:
+                warnings.warn(
+                    f"Metric '{metric_name}' was computed with an older version of SpikeInterface and is "
+                    f"missing the column(s) {missing_columns}. They have been filled with NaN. "
+                    f"Recompute '{metric_name}' to populate them."
+                )
 
         self.data["metrics"] = computed_metrics
         self.data["runtime_s"] = run_times
