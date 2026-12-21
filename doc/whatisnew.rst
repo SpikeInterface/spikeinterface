@@ -69,8 +69,8 @@ Release notes
   releases/0.9.1.rst
 
 
-Version 0.106.1
-===============
+Version 0.106.1/2
+=================
 
 Minor releases with bug fixes
 
