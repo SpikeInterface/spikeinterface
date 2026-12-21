@@ -19,8 +19,10 @@ Here, we present a MATLAB code that creates a random dataset and writes it to a 
    data = rand(numSamples, numChannels);
 
    % Write the data to a binary file
+   % MATLAB writes matrices column by column: the matrix is transposed so that all channels of the first sample
+   % are written first, then all channels of the second sample, etc. This order is more efficient to read by chunks.
    fileID = fopen('your_data_as_a_binary.bin', 'wb');
-   fwrite(fileID, data, 'double');
+   fwrite(fileID, data', 'double');
    fclose(fileID);
 
 .. note::
@@ -57,15 +59,17 @@ Use the following Python script to load the binary data into SpikeInterface:
    recording = si.read_binary(file_paths=file_path, sampling_frequency=sampling_frequency,
                               num_channels=num_channels, dtype=dtype)
 
-   # Confirm that the data was loaded correctly by comparing the data shapes and see they match the MATLAB data
+   # Confirm that the data was loaded correctly by comparing the shape and some values with the MATLAB data
    print(recording.get_num_frames(), recording.get_num_channels())
+   # This should match data(1:5, 1:3) in MATLAB
+   print(recording.get_traces(start_frame=0, end_frame=5)[:, :3])
 
 Follow the steps above to seamlessly import your MATLAB data into SpikeInterface. Once loaded, you can harness the full power of SpikeInterface for data processing, including filtering, spike sorting, and more.
 
 Common Pitfalls & Tips
 ----------------------
 
-1. **Data Shape**: Make sure your MATLAB data matrix's first dimension is samples/time and the second is channels. If your time is in the second dimension, use :code:`time_axis=1` in :code:`si.read_binary()`.
+1. **Data Shape**: Make sure your MATLAB data matrix's first dimension is samples/time and the second is channels, and transpose it in :code:`fwrite`. If your time is in the second dimension, write the matrix without transposing it. If you already have a file written from a (samples, channels) matrix without the transpose, use :code:`time_axis=1` in :code:`si.read_binary()`.
 2. **File Path**: Always double-check the Python file path.
 3. **Data Type Consistency**: Ensure data types between MATLAB and Python are consistent. MATLAB's `double` is equivalent to Numpy's `float64`.
 4. **Sampling Frequency**: Set the appropriate sampling frequency in Hz for SpikeInterface.
