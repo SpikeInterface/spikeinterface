@@ -295,6 +295,13 @@ def test_get_children_dependencies():
     assert _get_children_dependencies("random_spikes", {"random_spikes": {}}) == []
 
 
+def test_get_children_dependencies_unknown_extension():
+    # for example a saved custom extension that is not imported
+    extensions = {"random_spikes": {}, "unknown_extension": {}, "waveforms": {}}
+    with pytest.warns(UserWarning, match="unknown_extension"):
+        assert _get_children_dependencies("random_spikes", extensions) == ["waveforms"]
+
+
 def test_get_children_dependencies_optional():
     import spikeinterface.metrics  # noqa: F401 registers quality_metrics
 
