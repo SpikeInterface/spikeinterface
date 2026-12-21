@@ -80,7 +80,8 @@ class SpikeAmplitudeNode(PipelineNode):
         )
         # put peak_shifts in vector way
         self._peak_shifts = np.array(list(peak_shifts.values()), dtype="int64")
-        self._margin = np.max(np.abs(self._peak_shifts))
+        # peak_shifts is empty when the sorting has no units
+        self._margin = np.max(np.abs(self._peak_shifts), initial=0)
         self._kwargs.update(
             peak_shifts=peak_shifts,
             return_in_uV=return_in_uV,
