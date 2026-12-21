@@ -344,7 +344,8 @@ class NumpySorting(BaseSorting):
             An array of spike labels corresponding to the given times
         unit_ids : list or None, default: None
             The explicit list of unit_ids that should be extracted from labels_list
-            If None, then it will be np.unique(labels_list)
+            If None, then it will be np.unique(labels_list).
+            An error is raised if some labels are not in unit_ids.
         """
 
         if isinstance(samples_list, np.ndarray):
@@ -363,9 +364,12 @@ class NumpySorting(BaseSorting):
         spikes = []
         for i in range(nseg):
             times, labels = samples_list[i], labels_list[i]
-            unit_index = np.zeros(labels.size, dtype="int64")
+            unit_index = np.full(labels.size, -1, dtype="int64")
             for u, unit_id in enumerate(unit_ids):
                 unit_index[labels == unit_id] = u
+            if np.any(unit_index == -1):
+                unknown_labels = np.unique(labels[unit_index == -1])
+                raise ValueError(f"Some labels are not in `unit_ids`: {unknown_labels}")
             spikes_in_seg = np.zeros(len(times), dtype=minimum_spike_dtype)
             spikes_in_seg["sample_index"] = times
             spikes_in_seg["unit_index"] = unit_index
