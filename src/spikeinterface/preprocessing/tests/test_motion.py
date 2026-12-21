@@ -1,7 +1,7 @@
 import shutil
 import pytest
 
-from spikeinterface.core import generate_recording
+from spikeinterface.core import generate_ground_truth_recording, generate_recording
 from spikeinterface.preprocessing import (
     correct_motion,
     load_motion_info,
@@ -39,6 +39,16 @@ def test_estimate_and_correct_motion_int():
     rec = generate_recording(durations=[30.0], num_channels=12).astype(int)
     rec_corrected = correct_motion(rec, estimate_motion_kwargs={"win_step_um": 50, "win_scale_um": 100})
     assert rec_corrected.get_dtype().kind == "f"
+
+
+def test_compute_motion_with_select_kwargs():
+    rec, _ = generate_ground_truth_recording(durations=[10.0], num_channels=32, num_units=10, seed=0)
+    motion, motion_info = compute_motion(
+        rec, preset="kilosort_like", select_kwargs=dict(method="uniform", n_peaks=200), output_motion_info=True
+    )
+    assert motion is not None
+    assert len(motion_info["peaks"]) == len(motion_info["peak_locations"]) == 200
+    assert list(motion_info["run_times"]) == ["detect", "select", "localize", "estimate_motion"]
 
 
 def test_get_motion_parameters_preset():
