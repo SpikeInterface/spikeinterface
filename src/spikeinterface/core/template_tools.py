@@ -204,7 +204,9 @@ def _get_main_channel_from_template_array(templates_array, peak_mode, peak_sign,
     elif peak_mode == "at_index":
         if peak_sign == "both":
             values = np.abs(templates_array[:, nbefore, :])
-        elif peak_sign in ["neg", "pos"]:
+        elif peak_sign == "neg":
+            values = -templates_array[:, nbefore, :]
+        elif peak_sign == "pos":
             values = templates_array[:, nbefore, :]
     elif peak_mode == "peak_to_peak":
         values = np.ptp(templates_array, axis=1)
