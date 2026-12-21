@@ -7,6 +7,7 @@ from spikeinterface.core.recording_tools import get_noise_levels, get_chunk_with
 from spikeinterface.core.generate import MockRecording
 
 from .basepreprocessor import BasePreprocessor, BasePreprocessorSegment
+from .filter import fix_dtype
 from .normalize_scale import ScaleRecording
 
 
@@ -104,6 +105,8 @@ class SilencedPeriodsRecording(BasePreprocessor):
         assert mode in available_modes, f"mode {mode} is not an available mode: {available_modes}"
 
         if mode in ["noise"]:
+            # the noise is centered on zero: this raises an error for unsigned recordings
+            fix_dtype(recording, None)
             seed = _ensure_seed(seed)
             if noise_levels is None:
                 random_slices_kwargs = noise_levels_kwargs.pop("random_slices_kwargs", {}).copy()
