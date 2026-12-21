@@ -2764,10 +2764,20 @@ extension_params={"waveforms":{"ms_before":1.5, "ms_after": "2.5"}}\
         """
         Return the params of all computed extensions (loaded or saved), keyed by extension name.
         """
-        # saved-but-unloaded extensions fall back to default params rather than being read from disk
         params: dict[str, dict] = {}
         if self.format != "memory":
-            params = {name: {} for name in self.get_saved_extension_names()}
+            for extension_name in self.get_saved_extension_names():
+                if extension_name in self.extensions:
+                    continue
+                params[extension_name] = {}
+                extension_class = get_extension_class(extension_name)
+                if extension_class is not None:
+                    # read only the params, not the data: the dependencies can depend on them
+                    extension = extension_class(self)
+                    extension.load_params()
+                    if extension_class.need_backward_compatibility_on_load:
+                        extension._handle_backward_compatibility_on_load()
+                    params[extension_name] = extension.params
         params.update({name: ext.params for name, ext in self.extensions.items()})
         return params
 
