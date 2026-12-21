@@ -130,6 +130,25 @@ class TestTimeHandling:
         self._check_times_match(recording_cache, all_times)
         self._check_times_match(recording_load, all_times)
 
+    @pytest.mark.parametrize("mode", ["binary", "zarr"])
+    def test_time_to_sample_index_after_load(self, request, mode, tmp_path):
+        """
+        `time_to_sample_index` must work on a time vector loaded lazily from disk
+        (np.memmap for binary, zarr.Array for zarr, which has no `__len__`).
+        """
+        _, times_recording, all_times = self._get_fixture_data(request, "time_vector_recording")
+
+        folder = tmp_path / "recording"
+        times_recording.save(format=mode, folder=folder)
+        loaded = si.load(folder.with_suffix(".zarr") if mode == "zarr" else folder)
+
+        for segment_index, times in enumerate(all_times):
+            query = np.array([times[0] - 1.0, times[0], times[len(times) // 2], times[-1], times[-1] + 1.0])
+            expected = np.searchsorted(times, query, side="right") - 1
+            for t, e in zip(query, expected):
+                assert loaded.time_to_sample_index(t, segment_index=segment_index) == e
+            assert np.array_equal(loaded.time_to_sample_index(query, segment_index=segment_index), expected)
+
     @pytest.mark.parametrize("sharedmem", [True, False])
     @pytest.mark.parametrize("fixture_name", ["time_vector_recording", "t_start_recording"])
     def test_times_propagated_to_save_memory(self, request, fixture_name, sharedmem):
