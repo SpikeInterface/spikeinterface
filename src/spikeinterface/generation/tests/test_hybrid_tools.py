@@ -9,6 +9,7 @@ from spikeinterface.core.generate import (
     generate_templates,
     generate_unit_locations,
 )
+from spikeinterface.preprocessing import scale
 from spikeinterface.preprocessing.motion import correct_motion
 from spikeinterface.generation.hybrid_tools import (
     estimate_templates_from_recording,
@@ -111,6 +112,22 @@ def test_generate_hybrid_with_unit_locations():
     hybrid, sorting_hybrid = generate_hybrid_recording(rec, templates=templates, unit_locations=unit_locations, seed=0)
     assert sorting_hybrid.get_num_units() == num_units
     assert np.array_equal(sorting_hybrid.get_property("gt_unit_locations"), unit_locations)
+
+
+@pytest.mark.parametrize("with_templates", [True, False])
+def test_generate_hybrid_scaled_recording(with_templates):
+    # the injected signal in uV must not depend on the gain and offset of the recording
+    templates = _make_templates(num_units=10) if with_templates else None
+    rec, _ = generate_ground_truth_recording(sampling_frequency=20000, durations=[5], num_channels=16, seed=0)
+    injected_traces = []
+    for gain, offset in ((1.0, 0.0), (0.2, 50.0)):
+        scaled_rec = scale(rec, gain=1 / gain, offset=-offset / gain)
+        scaled_rec.set_channel_gains(gain)
+        scaled_rec.set_channel_offsets(offset)
+        hybrid, _ = generate_hybrid_recording(scaled_rec, templates=templates, seed=0)
+        injected_traces.append(hybrid.get_traces(return_in_uV=True) - scaled_rec.get_traces(return_in_uV=True))
+    assert np.max(np.abs(injected_traces[0])) > 10
+    assert np.allclose(injected_traces[0], injected_traces[1], atol=1e-2)
 
 
 def test_generate_hybrid_reproducible():
