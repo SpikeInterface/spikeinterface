@@ -8,6 +8,15 @@ from spikeinterface import BaseSorting
 from spikeinterface.core.sorting_tools import _get_ids_after_merging, _get_ids_after_splitting
 
 
+def _restore_integer_key(key, unit_ids):
+    """
+    JSON converts the keys of a dict to strings: convert them back to integers when all unit ids are integers.
+    """
+    if isinstance(key, str) and key.isdecimal() and all(isinstance(unit_id, (int, np.integer)) for unit_id in unit_ids):
+        return int(key)
+    return key
+
+
 class LabelDefinition(BaseModel):
     name: str = Field(description="Name of the label")
     label_options: list[str] = Field(description="List of possible label options", min_length=2)
@@ -161,7 +170,8 @@ class Curation(BaseModel):
             # Convert dict format to list of Merge objects
             merge_list = []
             for merge_new_id, merge_group in merges.items():
-                merge_list.append({"unit_ids": list(merge_group), "new_unit_id": merge_new_id})
+                new_unit_id = _restore_integer_key(merge_new_id, unit_ids)
+                merge_list.append({"unit_ids": list(merge_group), "new_unit_id": new_unit_id})
             merges = merge_list
 
         # Make a copy of the list
@@ -219,6 +229,7 @@ class Curation(BaseModel):
         if isinstance(splits, dict):
             split_list = []
             for unit_id, split_data in splits.items():
+                unit_id = _restore_integer_key(unit_id, unit_ids)
                 if isinstance(split_data[0], (list, np.ndarray)) if split_data else False:
                     split_list.append(
                         {
