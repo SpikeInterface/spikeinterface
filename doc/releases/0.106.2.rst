@@ -1,0 +1,16 @@
+.. _release0.106.2:
+
+SpikeInterface 0.106.2 release notes
+------------------------------------
+
+December 22nd 2026
+
+Minor release with bug fixes
+
+core:
+
+* Fix ``time_to_sample_index`` for time vectors loaded from zarr 3 (#5088)
+
+Contributors:
+
+* @alejoe91
