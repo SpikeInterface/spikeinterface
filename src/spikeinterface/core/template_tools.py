@@ -246,7 +246,7 @@ def estimate_main_channel_from_recording(
 
 
 def _get_templates_array_from_recording_and_sorting(
-    recording, sorting, ms_before, ms_after, num_spikes_for_main_channel, seed, **job_kwargs
+    recording, sorting, ms_before, ms_after, num_spikes_for_main_channel, seed, return_in_uV=False, **job_kwargs
 ):
     """
     Estimate the templates array from recording using `estimate_templates_with_accumulator()`
@@ -274,7 +274,7 @@ def _get_templates_array_from_recording_and_sorting(
         sorting.unit_ids,
         nbefore,
         nafter,
-        return_in_uV=False,
+        return_in_uV=return_in_uV,
         job_name="estimate_templates",
         **job_kwargs,
     )
