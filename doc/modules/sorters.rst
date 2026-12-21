@@ -363,16 +363,18 @@ In this example, we create a 16-channel recording with 4 tetrodes:
     probegroup = ProbeGroup()
     for i in range(4):
         tetrode = generate_tetrode()
+        # move the tetrodes, so that they do not overlap
+        tetrode.move([0, i * 100])
         tetrode.set_device_channel_indices(np.arange(4) + i * 4)
         probegroup.add_probe(tetrode)
 
     # set this to the recording
-    recording_4_tetrodes = recording.set_probegroup(probegroup, group_mode='by_probe')
+    recording.set_probegroup(probegroup, group_mode='by_probe')
     # get group
-    print(recording_4_tetrodes.get_channel_groups())
+    print(recording.get_channel_groups())
     # >>> [0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3]
     # similar to this
-    print(recording_4_tetrodes.get_property('group'))
+    print(recording.get_property('group'))
     # >>> [0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3]
 
 
@@ -380,11 +382,14 @@ In this example, we create a 16-channel recording with 4 tetrodes:
 
 .. code-block:: python
 
+    # split into a dict of recordings
+    dict_of_recordings = recording.split_by('group')
+
     # here the result is a dict of sortings
     dict_of_sortings = run_sorter(
       sorter_name='kilosort2',
-      recording=recording_4_tetrodes,
-      working_folder='working_path'
+      recording=dict_of_recordings,
+      folder='working_path'
     )
 
 
@@ -393,14 +398,14 @@ In this example, we create a 16-channel recording with 4 tetrodes:
 .. code-block:: python
 
     # split into a dict
-    recordings = recording_4_tetrodes.split_by(property='group', outputs='dict')
+    recordings = recording.split_by(property='group', outputs='dict')
     print(recordings)
 
     # loop over recording and run a sorter
     # here the result is a dict of a sorting object
     sortings = {}
     for group, sub_recording in recordings.items():
-        sorting = run_sorter(sorter_name='kilosort2', recording=recording, folder=f"folder_KS2_group{group}")
+        sorting = run_sorter(sorter_name='kilosort2', recording=sub_recording, folder=f"folder_KS2_group{group}")
         sortings[group] = sorting
 
 

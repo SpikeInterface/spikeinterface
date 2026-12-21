@@ -96,17 +96,16 @@ to any preprocessing function.
 
 .. code-block:: python
 
-    shifted_recordings = spre.phase_shift(split_recording_dict)
-    filtered_recording = spre.bandpass_filter(shifted_recording)
-    referenced_recording = spre.common_reference(filtered_recording)
+    filtered_recording = spre.bandpass_filter(split_recording_dict)
     good_channels_recording = spre.detect_and_remove_bad_channels(filtered_recording)
+    referenced_recording = spre.common_reference(good_channels_recording)
 
 If needed, we could aggregate the recordings back together using the ``aggregate_channels`` function.
 Note: you do not need to do this to sort the data (see :ref:`sorting-by-channel-group`).
 
 .. code-block:: python
 
-    combined_preprocessed_recording = aggregate_channels(good_channels_recording)
+    combined_preprocessed_recording = aggregate_channels(referenced_recording)
 
 Now, when ``combined_preprocessed_recording`` is used in sorting, plotting, or whenever
 calling its :py:func:`~get_traces` method, the data will have been
@@ -127,11 +126,11 @@ back together under the hood).
     .. code-block:: python
 
         split_recording = recording.split_by("group")
-        split_recording_as_list = list(**split_recording.values())
+        split_recording_as_list = list(split_recording.values())
         combined_recording = aggregate_channels(split_recording_as_list)
 
         # will NOT preprocess by channel group.
-        filtered_recording = common_reference(combined_recording)
+        referenced_recording = spre.common_reference(combined_recording)
 
 
     In general, it is not recommended to apply :py:func:`~aggregate_channels` more than once.
