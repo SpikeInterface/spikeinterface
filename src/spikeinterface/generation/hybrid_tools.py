@@ -386,11 +386,16 @@ def generate_hybrid_recording(
         drifting_templates, _ = generate_drifting_templates_synthetic(
             probe, unit_locations, displacements, sampling_frequency, generate_templates_kwargs, seed
         )
+        if recording.has_scaleable_traces():
+            # the generated templates are in uV and are added to the unscaled traces
+            gains = recording.get_channel_gains().astype("float32")
+            drifting_templates.templates_array = drifting_templates.templates_array / gains
+            drifting_templates.templates_array_moved = drifting_templates.templates_array_moved / gains
     else:
         if recording.has_scaleable_traces() and templates.is_in_uV:
             # In this case we "unscale" the templates, so we don't need to scale the recording to uV during injection.
-            templates_array = templates.templates_array
-            templates_array = (templates_array - recording.get_channel_offsets()) / recording.get_channel_gains()
+            # The offsets are not used, because the templates are added to traces that already contain them.
+            templates_array = templates.templates_array / recording.get_channel_gains()
             # make a copy of the templates and reset templates_array (might have scaled templates)
             templates_ = templates.select_units(templates.unit_ids)
             templates_.templates_array = templates_array
