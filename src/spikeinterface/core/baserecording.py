@@ -821,7 +821,7 @@ class BaseRecording(BaseExtractor, TimeSeries):
             (inds,) = np.nonzero(values == value)
             new_channel_ids = self.channel_ids[inds]
             subrec = self.select_channels(new_channel_ids)
-            subrec.set_annotation("split_by_property", value=property)
+            subrec.set_annotation("split_by_property", value=property, overwrite=True)
             if outputs == "list":
                 recordings.append(subrec)
             elif outputs == "dict":

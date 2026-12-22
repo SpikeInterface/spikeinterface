@@ -448,5 +448,20 @@ def test_aggregate_channels_annotations_preserve_probe_information():
     assert np.array_equal(combined.get_channel_locations()[8:], rec_B.get_channel_locations())
 
 
+def test_split_by_twice():
+    """Regression test for #5105: a recording that was already split can be split again."""
+    recording = generate_recording(num_channels=4, durations=[1.0])
+    recording.set_property("group", [0, 0, 1, 1])
+    recording.set_property("area", ["a", "b", "a", "b"])
+    parts = recording.split_by("group")
+
+    for rec, num_channels in ((parts[0], 1), (aggregate_channels(parts), 2)):
+        new_parts = rec.split_by("area")
+        assert list(new_parts) == ["a", "b"]
+        for part in new_parts.values():
+            assert part.get_num_channels() == num_channels
+            assert part.get_annotation("split_by_property") == "area"
+
+
 if __name__ == "__main__":
     test_channelsaggregationrecording()
