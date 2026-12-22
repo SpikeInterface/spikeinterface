@@ -414,9 +414,9 @@ def compute_motion(
 
     run_times = dict()
     pipeline_run_time_name = ""
+    # maybe do this directly in the folder when not None, but might be slow on external storage
+    gather_mode = "memory"
     if no_selection_kwargs:
-        # maybe do this directly in the folder when not None, but might be slow on external storage
-        gather_mode = "memory"
         # node detect
         detect_peaks_method = detect_kwargs["method"]
         method_class = detect_peak_methods[detect_peaks_method]
@@ -429,12 +429,10 @@ def compute_motion(
         pipeline_run_time_name += "detect-"
     else:
         # localization is done after select_peaks()
-        pipeline_nodes = None
-
         t0 = time.perf_counter()
         method_kwargs = detect_kwargs.copy()
         method_kwargs["noise_levels"] = noise_levels
-        peaks = detect_peaks(recording, method_kwargs=method_kwargs, pipeline_nodes=None, job_kwargs=job_kwargs)
+        peaks = detect_peaks(recording, method_kwargs=method_kwargs, job_kwargs=job_kwargs)
         t1 = time.perf_counter()
         run_times["detect"] = t1 - t0
         # select some peaks
@@ -486,7 +484,7 @@ def compute_motion(
     )
     pipeline_nodes.append(localize_node)
     t0 = time.perf_counter()
-    peaks, peak_locations = run_node_pipeline(
+    outputs = run_node_pipeline(
         recording,
         pipeline_nodes,
         job_kwargs,
@@ -497,8 +495,13 @@ def compute_motion(
         folder=None,
         names=None,
     )
+    if no_selection_kwargs:
+        peaks, peak_locations = outputs
+    else:
+        # the selected peaks are not an output of the pipeline
+        (peak_locations,) = outputs
     t1 = time.perf_counter()
-    run_times = {pipeline_run_time_name: t1 - t0}
+    run_times[pipeline_run_time_name] = t1 - t0
 
     t0 = time.perf_counter()
     try:
