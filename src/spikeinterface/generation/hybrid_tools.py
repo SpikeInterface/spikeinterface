@@ -388,7 +388,7 @@ def generate_hybrid_recording(
         )
         if recording.has_scaleable_traces():
             # the generated templates are in uV and are added to the unscaled traces
-            gains = recording.get_channel_gains().astype(drifting_templates.templates_array.dtype)
+            gains = recording.get_channel_gains().astype("float32")
             drifting_templates.templates_array = drifting_templates.templates_array / gains
             drifting_templates.templates_array_moved = drifting_templates.templates_array_moved / gains
     else:
