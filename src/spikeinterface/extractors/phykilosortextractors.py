@@ -192,7 +192,7 @@ class BasePhyKilosortSortingExtractor(BaseSorting):
                 for i, si_id in enumerate(si_series.values):
                     if pd.isna(si_id) or value_counts[si_id] != 1:
                         max_si_unit_id += 1
-                        new_si_id = int(max_si_id)
+                        new_si_id = int(max_si_unit_id)
                     else:
                         new_si_id = si_id
                     unit_ids[i] = new_si_id
