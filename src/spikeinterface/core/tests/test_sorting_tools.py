@@ -338,7 +338,10 @@ def test_apply_merges_to_sorting():
     assert st.size == 3  # one spike is removed by censor period
 
     # unit_ids int
-    sorting1 = NumpySorting.from_samples_and_labels([times, times], [labels, labels], 10_000.0, unit_ids=[10, 20, 30])
+    labels_int = np.array([10, 20, 30, 10, 20])
+    sorting1 = NumpySorting.from_samples_and_labels(
+        [times, times], [labels_int, labels_int], 10_000.0, unit_ids=[10, 20, 30]
+    )
     spikes1 = sorting1.to_spike_vector()
     sorting2 = apply_merges_to_sorting(sorting1, [[10, 20]], censor_ms=None)
     assert np.array_equal(sorting2.unit_ids, [30, 31])

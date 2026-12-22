@@ -77,6 +77,11 @@ def test_NumpySorting(setup_NumpyRecording):
     # print(sorting)
     assert sorting.get_num_segments() == 1
 
+    # labels that are not in unit_ids, or that have another type
+    for unit_ids in ([0, 1], ["0", "1", "2"]):
+        with pytest.raises(ValueError, match="not in `unit_ids`"):
+            NumpySorting.from_samples_and_labels(samples, labels, sampling_frequency, unit_ids=unit_ids)
+
     times = samples / sampling_frequency
     sorting_from_times = NumpySorting.from_times_and_labels(times, labels, sampling_frequency)
     check_sortings_equal(sorting, sorting_from_times)
