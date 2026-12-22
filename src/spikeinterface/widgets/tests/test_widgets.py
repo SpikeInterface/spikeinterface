@@ -805,6 +805,33 @@ def test_plot_potential_merges_unsorted_group():
         plt.switch_backend(previous_backend)
 
 
+def test_plot_isi_distribution_multiple_segments():
+    """With several segments, counts are pooled and normalized once (area = 1)."""
+    import matplotlib.pyplot as plt
+
+    from spikeinterface.core import NumpySorting
+
+    bin_ms = 1.0
+    rng = np.random.default_rng(0)
+    seg0 = np.cumsum(rng.integers(150, 600, 5000))  # 4999 ISIs of 5-20 ms
+    seg1 = np.cumsum(rng.integers(2100, 2700, 10))  # 9 ISIs of 70-90 ms
+
+    sorting = NumpySorting.from_unit_dict([{0: seg0}, {0: seg1}], sampling_frequency=30000.0)
+    w = sw.plot_isi_distribution(sorting, window_ms=100.0, bin_ms=bin_ms)
+    heights = np.array([bar.get_height() for bar in w.axes.flatten()[0].patches])
+    np.testing.assert_allclose(heights.sum() * bin_ms, 1.0)
+    np.testing.assert_allclose(heights[70:90].sum() / heights.sum(), 9 / 5008)
+
+    # a segment with a single spike has no ISI and must not produce NaN
+    sorting = NumpySorting.from_unit_dict([{0: seg0}, {0: seg1[:1]}], sampling_frequency=30000.0)
+    w = sw.plot_isi_distribution(sorting, window_ms=100.0, bin_ms=bin_ms)
+    heights = np.array([bar.get_height() for bar in w.axes.flatten()[0].patches])
+    assert np.all(np.isfinite(heights))
+    np.testing.assert_allclose(heights.sum() * bin_ms, 1.0)
+
+    plt.close("all")
+
+
 if __name__ == "__main__":
     # unittest.main()
 

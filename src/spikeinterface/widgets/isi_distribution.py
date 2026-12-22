@@ -64,18 +64,20 @@ class ISIDistributionWidget(BaseWidget):
             ax = self.axes.flatten()[i]
 
             bins = np.arange(0, dp.window_ms, dp.bin_ms)
-            bin_counts = None
+            bin_counts = np.zeros(len(bins) - 1)
             for segment_index in range(num_segments):
                 times_ms = sorting.get_unit_spike_train(unit_id=unit_id, segment_index=segment_index) / fs * 1000.0
                 isi = np.diff(times_ms)
 
-                bin_counts_, bin_edges = np.histogram(isi, bins=bins, density=True)
-                if segment_index == 0:
-                    bin_counts = bin_counts_
-                else:
-                    bin_counts += bin_counts_
-                    # TODO handle density when several segments
+                # raw counts, so that segments are weighted by their number of ISIs
+                segment_bin_counts, _ = np.histogram(isi, bins=bins)
+                bin_counts += segment_bin_counts
 
-            ax.bar(x=bin_edges[:-1], height=bin_counts, width=dp.bin_ms, color="gray", align="edge")
+            # normalize once over all segments (area = 1, as density=True does for a single segment)
+            total = bin_counts.sum()
+            if total > 0:
+                bin_counts = bin_counts / (total * dp.bin_ms)
+
+            ax.bar(x=bins[:-1], height=bin_counts, width=dp.bin_ms, color="gray", align="edge")
 
             ax.set_ylabel(f"{unit_id}")
