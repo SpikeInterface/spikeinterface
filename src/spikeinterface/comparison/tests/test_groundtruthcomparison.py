@@ -1,3 +1,4 @@
+import numpy as np
 from numpy.testing import assert_array_equal
 
 
@@ -170,6 +171,44 @@ def test_get_performance():
     perf = sc.get_performance("pooled_with_average")
     assert perf["accuracy"] == 1.0
     assert perf["miss_rate"] == 0.0
+
+
+def test_groundtruth_confusion_matrix_best_and_string_ids():
+    gt_sorting, tested_sorting = make_sorting(
+        [100, 200, 300, 500, 600, 700, 900],
+        [0, 0, 0, 1, 1, 1, 2],
+        [101, 201, 301, 501, 601, 701, 1200],
+        [10, 10, 10, 10, 10, 10, 20],
+    )
+    sc = compare_sorter_to_ground_truth(
+        gt_sorting,
+        tested_sorting,
+        exhaustive_gt=True,
+        match_mode="best",
+        compute_labels=False,
+    )
+    cm = sc.get_confusion_matrix()
+    assert cm.shape == (4, 3)
+    assert list(cm.columns) == [10, 20, "FN"]
+    assert cm.at[0, 10] == 3
+    assert cm.at[1, 10] == 3
+    assert cm.at["FP", 10] == 0
+
+    fs = 30000.0
+    gt_str = NumpySorting.from_unit_dict(
+        {"a": np.array([100, 200, 300]), "b": np.array([500, 600])},
+        fs,
+    )
+    tested_str = NumpySorting.from_unit_dict(
+        {"x": np.array([101, 201, 301]), "y": np.array([900, 950])},
+        fs,
+    )
+    sc_str = compare_sorter_to_ground_truth(gt_str, tested_str, match_mode="hungarian")
+    cm_str = sc_str.get_confusion_matrix()
+    assert cm_str.shape == (3, 3)
+    assert cm_str.at["a", "x"] == 3
+    assert cm_str.at["b", "FN"] == 2
+    assert cm_str.at["FP", "y"] == 2
 
 
 if __name__ == "__main__":

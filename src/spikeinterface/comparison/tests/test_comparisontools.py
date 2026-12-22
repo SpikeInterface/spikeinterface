@@ -443,6 +443,94 @@ def test_do_confusion_matrix():
     assert_array_equal(confusion, cm)
 
 
+def test_do_confusion_matrix_best_match_and_string_ids():
+    delta_frames = 10
+    min_accuracy = 0.2
+
+    # Two sorting1 units best-match the same sorting2 unit (split in GT / overmerge in tested)
+    sorting1, sorting2 = make_sorting(
+        [100, 200, 300, 500, 600, 700, 900],
+        [0, 0, 0, 1, 1, 1, 2],
+        [101, 201, 301, 501, 601, 701, 800, 1200],
+        [10, 10, 10, 10, 10, 10, 10, 20],
+    )
+    event_counts1 = do_count_event(sorting1)
+    event_counts2 = do_count_event(sorting2)
+    match_event_count = make_match_count_matrix(sorting1, sorting2, delta_frames)
+    agreement_scores = make_agreement_scores(sorting1, sorting2, delta_frames)
+    best_match_12, _ = make_best_match(agreement_scores, min_accuracy)
+
+    confusion = do_confusion_matrix(event_counts1, event_counts2, best_match_12, match_event_count)
+
+    assert confusion.shape == (4, 3)
+    assert list(confusion.index) == [0, 1, 2, "FP"]
+    assert list(confusion.columns) == [10, 20, "FN"]
+    assert confusion.at[0, 10] == 3
+    assert confusion.at[1, 10] == 3
+    assert confusion.at[2, "FN"] == 1
+    assert confusion.at["FP", 10] == 1
+    assert confusion.at["FP", 20] == 1
+
+    # Overlapping matches to a single sorting2 unit must not produce negative FP counts
+    sorting1_ov, sorting2_ov = make_sorting(
+        [100, 200, 100, 200],
+        [0, 0, 1, 1],
+        [101, 201],
+        [10, 10],
+    )
+    ec1_ov = do_count_event(sorting1_ov)
+    ec2_ov = do_count_event(sorting2_ov)
+    mec_ov = make_match_count_matrix(sorting1_ov, sorting2_ov, delta_frames)
+    agr_ov = make_agreement_scores(sorting1_ov, sorting2_ov, delta_frames)
+    bm_ov, _ = make_best_match(agr_ov, min_accuracy)
+
+    conf_ov = do_confusion_matrix(ec1_ov, ec2_ov, bm_ov, mec_ov)
+    assert conf_ov.shape == (3, 2)
+    assert conf_ov.at["FP", 10] == 0
+
+    # String unit IDs use "" as unmatched sentinel and keep exact unit dtype without float coercion
+    fs = 30000.0
+    s1_str = NumpySorting.from_unit_dict(
+        {"a": np.array([100, 200, 300]), "b": np.array([500, 600, 700]), "c": np.array([900])},
+        fs,
+    )
+    s2_str = NumpySorting.from_unit_dict(
+        {"x": np.array([101, 201, 301, 501, 601, 701]), "y": np.array([1500])},
+        fs,
+    )
+    ec1_s = do_count_event(s1_str)
+    ec2_s = do_count_event(s2_str)
+    mec_s = make_match_count_matrix(s1_str, s2_str, delta_frames)
+    agr_s = make_agreement_scores(s1_str, s2_str, delta_frames)
+
+    hm_s, _ = make_hungarian_match(agr_s, min_accuracy)
+    conf_hm = do_confusion_matrix(ec1_s, ec2_s, hm_s, mec_s)
+    assert conf_hm.shape == (4, 3)
+    assert "" not in conf_hm.columns
+    assert conf_hm.at["a", "x"] == 3
+    assert conf_hm.at["b", "FN"] == 3
+    assert conf_hm.at["c", "FN"] == 1
+    assert conf_hm.at["FP", "x"] == 3
+    assert conf_hm.at["FP", "y"] == 1
+
+    bm_s, _ = make_best_match(agr_s, min_accuracy)
+    conf_bm = do_confusion_matrix(ec1_s, ec2_s, bm_s, mec_s)
+    assert conf_bm.shape == (4, 3)
+    assert list(conf_bm.index) == ["a", "b", "c", "FP"]
+    assert list(conf_bm.columns) == ["x", "y", "FN"]
+    assert conf_bm.at["a", "x"] == 3
+    assert conf_bm.at["b", "x"] == 3
+    assert conf_bm.at["FP", "x"] == 0
+
+    # Valid boundary: all units unmatched keeps integer labels (no float coercion in index/columns)
+    hm_none, _ = make_hungarian_match(agr_ov * 0.0, min_score=0.5)
+    conf_none = do_confusion_matrix(ec1_ov, ec2_ov, hm_none, mec_ov)
+    assert list(conf_none.index) == [0, 1, "FP"]
+    assert list(conf_none.columns) == [10, "FN"]
+    assert conf_none.at[0, "FN"] == 2
+    assert conf_none.at["FP", 10] == 2
+
+
 def test_do_count_score_and_perf():
     delta_frames = 10
     min_accuracy = 0.5
