@@ -66,3 +66,21 @@ def test_read_phy_string_si_unit_ids_missing_and_duplicate(tmp_path):
     assert np.array_equal(loaded.get_unit_spike_train("phy3"), [40])
     spike_vector = loaded.to_spike_vector()
     assert list(spike_vector["unit_index"]) == [0, 1, 2, 3]
+
+
+def test_read_phy_numeric_si_unit_ids_missing_and_duplicate(tmp_path):
+    np.save(tmp_path / "spike_times.npy", np.array([10, 20, 30, 40], dtype="int64"))
+    np.save(tmp_path / "spike_clusters.npy", np.array([0, 1, 2, 3]))
+    np.save(tmp_path / "channel_map.npy", np.array([0, 1]))
+    np.save(tmp_path / "templates.npy", np.zeros((4, 5, 2)))
+    (tmp_path / "params.py").write_text("sample_rate = 30000.0\nn_channels_dat = 2\ndat_path = 'x'\ndtype = 'int16'\n")
+    (tmp_path / "cluster_group.tsv").write_text("cluster_id\tgroup\n0\tgood\n1\tmua\n2\tgood\n3\tunsorted\n")
+    (tmp_path / "cluster_si_unit_ids.tsv").write_text("cluster_id\tsi_unit_id\n0\t5\n1\t6\n2\t6\n3\t\n")
+
+    loaded = read_phy(tmp_path)
+    assert np.issubdtype(loaded.unit_ids.dtype, np.integer)
+    assert list(loaded.unit_ids) == [5, 7, 8, 9]
+    assert np.array_equal(loaded.get_unit_spike_train(5), [10])
+    assert np.array_equal(loaded.get_unit_spike_train(7), [20])
+    assert np.array_equal(loaded.get_unit_spike_train(8), [30])
+    assert np.array_equal(loaded.get_unit_spike_train(9), [40])
