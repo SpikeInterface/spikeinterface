@@ -526,7 +526,49 @@ def select_sorting_periods_mask(sorting: BaseSorting, periods):
     return keep_mask
 
 
+def merge_overlapping_periods(periods):
+    """
+    Merge each unit's overlapping or abutting periods within a segment, so that its periods are disjoint.
+
+    Parameters
+    ----------
+    periods : numpy.array of unit_period_dtype
+        The periods to merge.
+
+    Returns
+    -------
+    numpy.array of unit_period_dtype
+        The input itself if no periods overlap or abut, otherwise the merged periods,
+        sorted by segment, unit and start.
+    """
+    num_periods = len(periods)
+    segment_index = np.concatenate([periods["segment_index"]] * 2)
+    unit_index = np.concatenate([periods["unit_index"]] * 2)
+    sample_index = np.concatenate([periods["start_sample_index"], periods["end_sample_index"]])
+    steps = np.repeat([1, -1], num_periods)
+    # count the periods covering each start and end; a start sorts before an end at the same sample
+    order = np.lexsort((-steps, sample_index, unit_index, segment_index))
+    steps = steps[order]
+    coverage = np.cumsum(steps)
+    # a merged period starts where the count rises from 0 and ends where it falls back to 0
+    is_start = (steps == 1) & (coverage == 1)
+    is_end = coverage == 0
+    num_merged = np.count_nonzero(is_start)
+    if num_merged == num_periods:
+        return periods
+    merged_periods = np.zeros(num_merged, dtype=unit_period_dtype)
+    merged_periods["segment_index"] = segment_index[order][is_start]
+    merged_periods["unit_index"] = unit_index[order][is_start]
+    merged_periods["start_sample_index"] = sample_index[order][is_start]
+    merged_periods["end_sample_index"] = sample_index[order][is_end]
+    return merged_periods
+
+
 def cast_periods_to_unit_period_dtype(periods):
+    """
+    Return periods as an array of unit_period_dtype, with each unit's overlapping or abutting
+    periods within a segment merged (see `merge_overlapping_periods`).
+    """
     if not periods.dtype == unit_period_dtype:
         if periods.ndim != 2 or periods.shape[1] != 4:
             raise ValueError(
@@ -548,7 +590,7 @@ def cast_periods_to_unit_period_dtype(periods):
         required = set(np.dtype(unit_period_dtype).names)
         if not required.issubset(periods.dtype.names):
             raise ValueError(f"Period must have the following fields: {required}")
-    return periods
+    return merge_overlapping_periods(periods)
 
 
 def select_sorting_periods(sorting: BaseSorting, periods) -> BaseSorting:
