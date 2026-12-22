@@ -13,6 +13,7 @@ from spikeinterface.curation.curation_format import (
     apply_curation,
     load_curation,
 )
+from spikeinterface.curation.curation_model import Curation
 
 """
 v1 = {
@@ -232,7 +233,14 @@ def test_to_from_json():
 def test_to_from_json_file(tmp_path):
 
     for curation_index, curation_dict in enumerate(
-        [curation_ids_int, curation_ids_str, curation_ids_int_dict, curation_with_splits]
+        [
+            curation_ids_int,
+            curation_ids_str,
+            curation_ids_int_dict,
+            curation_ids_str_dict,
+            curation_with_splits,
+            curation_with_splits_dict,
+        ]
     ):
         temp_filepath = tmp_path / f"data_{curation_index}.json"
 
@@ -241,6 +249,8 @@ def test_to_from_json_file(tmp_path):
 
         curation = load_curation(temp_filepath)
         curation.validate_curation_dict()
+        # the unit ids used as dict keys must keep their type
+        assert curation == Curation(**curation_dict)
 
 
 def test_convert_from_sortingview_curation_format_v0():
