@@ -52,6 +52,15 @@ def _get_templates_object_from_sorting_analyzer(sorting_analyzer):
     return templates
 
 
+@pytest.mark.parametrize("peak_mode", ["extremum", "at_index"])
+def test_get_main_channels_peak_sign(peak_mode):
+    templates_array = np.zeros((1, 5, 3), dtype="float32")
+    templates_array[0, 2, :] = [-50.0, 100.0, -80.0]
+    templates = Templates(templates_array=templates_array, sampling_frequency=30000.0, nbefore=2)
+    for peak_sign, expected in (("neg", 2), ("pos", 1), ("both", 1)):
+        assert templates.get_main_channels(peak_sign=peak_sign, peak_mode=peak_mode, outputs="index")[0] == expected
+
+
 def test_get_template_amplitudes(sorting_analyzer):
     peak_values = get_template_amplitudes(sorting_analyzer)
     templates = _get_templates_object_from_sorting_analyzer(sorting_analyzer)
