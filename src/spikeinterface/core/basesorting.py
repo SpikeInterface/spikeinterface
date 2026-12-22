@@ -921,7 +921,7 @@ class BaseSorting(BaseExtractor):
             (inds,) = np.nonzero(values == value)
             new_unit_ids = self.unit_ids[inds]
             subsort = self.select_units(new_unit_ids)
-            subsort.set_annotation("split_by_property", value=property)
+            subsort.set_annotation("split_by_property", value=property, overwrite=True)
             if outputs == "list":
                 sortings.append(subsort)
             elif outputs == "dict":

@@ -178,5 +178,20 @@ def test_sampling_frequency_max_diff():
         aggregate_units([sorting1, sorting2, sorting3], sampling_frequency_max_diff=0.02)
 
 
+def test_split_by_twice():
+    """Regression test for #5105: a sorting that was already split can be split again."""
+    sorting = generate_sorting(num_units=4, durations=[1.0])
+    sorting.set_property("group", [0, 0, 1, 1])
+    sorting.set_property("area", ["a", "b", "a", "b"])
+    parts = sorting.split_by("group")
+
+    for sort, num_units in ((parts[0], 1), (aggregate_units(parts), 2)):
+        new_parts = sort.split_by("area")
+        assert list(new_parts) == ["a", "b"]
+        for part in new_parts.values():
+            assert part.get_num_units() == num_units
+            assert part.get_annotation("split_by_property") == "area"
+
+
 if __name__ == "__main__":
     test_sampling_frequency_max_diff()
