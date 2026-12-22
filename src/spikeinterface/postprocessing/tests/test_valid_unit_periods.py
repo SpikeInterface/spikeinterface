@@ -1,6 +1,7 @@
 import pytest
 import numpy as np
 
+from spikeinterface.core import load_sorting_analyzer
 from spikeinterface.core.base import unit_period_dtype
 from spikeinterface.postprocessing.tests.common_extension_tests import AnalyzerExtensionCommonTestSuite
 from spikeinterface.postprocessing import ComputeValidUnitPeriods
@@ -58,6 +59,30 @@ class TestComputeValidUnitPeriods(AnalyzerExtensionCommonTestSuite):
                 periods_numpy_unit = periods_numpy_seg0[periods_numpy_seg0["unit_index"] == unit_index]
                 period = [(periods_numpy_unit["start_sample_index"][0], periods_numpy_unit["end_sample_index"][0])]
                 assert period == ext_periods_by_unit[segment_index][unit_id]
+
+    @pytest.mark.parametrize("format", ["binary_folder", "zarr"])
+    def test_recompute_with_unloaded_extensions(self, format):
+        # the dependencies of extensions that are saved but not loaded must come from their saved params
+        periods = np.zeros(len(self.sorting.unit_ids), dtype=unit_period_dtype)
+        periods["unit_index"] = np.arange(periods.size)
+        periods["end_sample_index"] = self.recording.get_num_samples(segment_index=0)
+
+        sorting_analyzer = self._prepare_sorting_analyzer(format, sparse=False, extension_class=ComputeValidUnitPeriods)
+        # with the waveforms, the templates can be recomputed without the recording
+        sorting_analyzer.compute(["waveforms", "templates", "amplitude_scalings"])
+        periods_kwargs = dict(method="user_defined", user_defined_periods=periods, minimum_valid_period_duration=1)
+        sorting_analyzer.compute("valid_unit_periods", **periods_kwargs)
+        sorting_analyzer.compute("quality_metrics", metric_names=["firing_rate"], use_valid_periods=True)
+
+        # user-defined periods do not depend on the templates, so they are kept
+        sorting_analyzer = load_sorting_analyzer(sorting_analyzer.folder, load_extensions=False)
+        sorting_analyzer.compute("templates")
+        assert "valid_unit_periods" in sorting_analyzer.get_saved_extension_names()
+
+        # these quality metrics depend on the periods, so they are deleted
+        sorting_analyzer = load_sorting_analyzer(sorting_analyzer.folder, load_extensions=False)
+        sorting_analyzer.compute("valid_unit_periods", **periods_kwargs)
+        assert "quality_metrics" not in sorting_analyzer.get_saved_extension_names()
 
     def test_user_defined_periods_as_arrays(self):
         unit_ids = self.sorting.unit_ids
