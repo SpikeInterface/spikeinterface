@@ -7,7 +7,7 @@ import probeinterface as pi
 
 from spikeinterface.core import ChannelSparsity, estimate_sparsity, compute_sparsity, get_noise_levels
 from spikeinterface.core.core_tools import check_json
-from spikeinterface.core import generate_ground_truth_recording
+from spikeinterface.core import NumpyRecording, generate_ground_truth_recording
 from spikeinterface.core import create_sorting_analyzer
 
 
@@ -333,6 +333,26 @@ def test_compute_sparsity():
     _ = compute_sparsity(
         templates, method="closest_channels", num_channels=2, peak_sign="neg", amplitude_mode="extremum"
     )
+
+
+@pytest.mark.parametrize("method, threshold", [("amplitude", 40.0), ("snr", 5.0)])
+def test_estimate_sparsity_scaled_recording(method, threshold):
+    # the same signal in uV must give the same sparsity for any gain and offset
+    recording, sorting = generate_ground_truth_recording(durations=[10.0], num_channels=16, num_units=5, seed=0)
+    masks = []
+    for gain, offset in ((1.0, 0.0), (0.2, 50.0)):
+        traces = (recording.get_traces() - offset) / gain
+        scaled_recording = NumpyRecording([traces], recording.sampling_frequency)
+        scaled_recording.set_probe(recording.get_probe())
+        scaled_recording.set_channel_gains(gain)
+        scaled_recording.set_channel_offsets(offset)
+        noise_levels = get_noise_levels(scaled_recording, random_slices_kwargs=dict(seed=0))
+        sparsity = estimate_sparsity(
+            sorting, scaled_recording, method=method, threshold=threshold, noise_levels=noise_levels
+        )
+        masks.append(sparsity.mask)
+    assert 0 < masks[0].sum() < masks[0].size
+    assert np.array_equal(masks[0], masks[1])
 
 
 def test_estimate_sparsity_with_probegroup_overlapping():

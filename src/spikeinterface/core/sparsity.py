@@ -810,7 +810,7 @@ def estimate_sparsity(
         Cut out in ms after spike time
     noise_levels : np.ndarray | None, default: None
         Noise levels required for the "snr" and "energy" methods. You can use the
-        `get_noise_levels()` function to compute them.
+        `get_noise_levels()` function to compute them. They must be in uV if the recording has gains and offsets.
     main_channel_indices : np.array | None, default: None
         Main channel indices for the case of method="radius"
     {}
@@ -857,8 +857,17 @@ def estimate_sparsity(
                     all_locations = all_locations_shifted
             probe = recording.create_dummy_probe_from_locations(all_locations)
 
+        # the "amplitude" threshold and the default noise levels are in uV
+        return_in_uV = recording.has_scaleable_traces()
         templates_array = _get_templates_array_from_recording_and_sorting(
-            recording, sorting, ms_before, ms_after, num_spikes_for_sparsity, 2205, **job_kwargs
+            recording,
+            sorting,
+            ms_before,
+            ms_after,
+            num_spikes_for_sparsity,
+            2205,
+            return_in_uV=return_in_uV,
+            **job_kwargs,
         )
 
         nbefore = ms_to_samples(ms_before, recording.sampling_frequency)
