@@ -2934,7 +2934,11 @@ def _get_children_dependencies(extension_name, all_extension_params):
     """
     names = []
     for child, params in all_extension_params.items():
-        if child not in names and extension_name in get_extension_class(child).get_any_dependencies(**params):
+        extension_class = get_extension_class(child)
+        if extension_class is None:
+            # the dependencies of an unknown extension (e.g. a custom extension not imported) are not known
+            continue
+        if child not in names and extension_name in extension_class.get_any_dependencies(**params):
             names.append(child)
             names.extend(n for n in _get_children_dependencies(child, all_extension_params) if n not in names)
     return names
