@@ -1,9 +1,10 @@
-from spikeinterface.core import generate_recording, load
+from spikeinterface.core import NumpyRecording, generate_recording, load
 from spikeinterface.core import get_noise_levels
 from spikeinterface.core.base import base_period_dtype
 from spikeinterface.preprocessing import silence_periods
 
 
+import pytest
 import numpy as np
 
 from pathlib import Path
@@ -44,6 +45,14 @@ def test_silence():
     assert np.all(traces_mix[-100:] == 0)
     assert not np.all(traces_mix[:200] == 0)
     assert not np.all(traces_mix[:-200] == 0)
+
+
+def test_silence_noise_unsigned():
+    # the noise is centered on zero, so it cannot be written in unsigned traces
+    rec = NumpyRecording([np.full((30000, 2), 2048, dtype="uint16")], sampling_frequency=30000.0)
+    periods = np.array([(0, 0, 1000)], dtype=base_period_dtype)
+    with pytest.raises(ValueError, match="unsigned_to_signed"):
+        silence_periods(rec, periods=periods, mode="noise")
 
 
 def test_silence_with_apodization():
