@@ -179,30 +179,45 @@ class BasePhyKilosortSortingExtractor(BaseSorting):
             spike_times_clean = spike_times
 
         if "si_unit_id" in cluster_info.columns:
-            unit_ids = cluster_info["si_unit_id"].to_numpy(copy=True)
-
-            if np.all(np.isnan(unit_ids)):
-                max_si_unit_id = -1
-            else:
-                max_si_unit_id = int(np.nanmax(unit_ids))
-
-            for i, (phy_id, si_id) in enumerate(
-                zip(cluster_info["cluster_id"].values, cluster_info["si_unit_id"].values)
-            ):
-                if np.isnan(si_id) or np.count_nonzero(cluster_info["si_unit_id"].values == si_id) != 1:
-                    max_si_unit_id += 1
-                    new_si_id = int(max_si_unit_id)
+            si_series = cluster_info["si_unit_id"]
+            value_counts = si_series.value_counts()
+            is_numeric_si_ids = pd.api.types.is_numeric_dtype(si_series.dtype)
+            if is_numeric_si_ids:
+                unit_ids = si_series.to_numpy(copy=True)
+                if np.all(pd.isna(unit_ids)):
+                    max_si_unit_id = -1
                 else:
-                    new_si_id = si_id
-                unit_ids[i] = new_si_id
+                    max_si_unit_id = int(np.nanmax(unit_ids))
+
+                for i, si_id in enumerate(si_series.values):
+                    if pd.isna(si_id) or value_counts[si_id] != 1:
+                        max_si_unit_id += 1
+                        new_si_id = int(max_si_unit_id)
+                    else:
+                        new_si_id = si_id
+                    unit_ids[i] = new_si_id
+                unit_ids = unit_ids.astype("int64")
+            else:
+                existing_ids = {str(v) for v in si_series.dropna()}
+                phy_idx = 0
+                new_unit_ids = []
+                for si_id in si_series.values:
+                    if pd.isna(si_id) or value_counts[si_id] != 1:
+                        while f"phy{phy_idx}" in existing_ids:
+                            phy_idx += 1
+                        new_id = f"phy{phy_idx}"
+                        existing_ids.add(new_id)
+                        phy_idx += 1
+                        new_unit_ids.append(new_id)
+                    else:
+                        new_unit_ids.append(str(si_id))
+                unit_ids = np.asarray(new_unit_ids, dtype=str)
 
             # Little hack to replace values in spike_clusters_clean to spike_clusters_new very efficiently.
             from_values = cluster_info["cluster_id"].values
             sort_idx = np.argsort(from_values)
             idx = np.searchsorted(from_values, spike_clusters_clean, sorter=sort_idx)
             spike_clusters_new = unit_ids[sort_idx][idx]
-
-            unit_ids = unit_ids.astype("int64")
             spike_clusters_clean = spike_clusters_new
             del cluster_info["si_unit_id"]
         else:
@@ -252,18 +267,22 @@ class BasePhyKilosortSortingExtractor(BaseSorting):
         # the order for 2 units with the same sample_index is not garanty here but should be OK
 
         unit_ids = self.unit_ids
-
-        # mapping unit_id to unit_index
-        mapping = -np.ones(np.max(unit_ids) + 1, dtype="int64")
-        for unit_ind, unit_id in enumerate(unit_ids):
-            mapping[unit_id] = unit_ind
-
         spike_times = self.segments[0]._all_spike_times
         spike_clusters = self.segments[0]._all_clusters
         n = spike_times.size
         spikes = np.zeros(n, dtype=minimum_spike_dtype)
-        spikes["sample_index"] = spike_times
-        spikes["unit_index"] = mapping[spike_clusters]
+        if n > 0:
+            spikes["sample_index"] = spike_times
+            if np.issubdtype(unit_ids.dtype, np.integer) and np.min(unit_ids) >= 0:
+                # mapping unit_id to unit_index
+                mapping = -np.ones(np.max(unit_ids) + 1, dtype="int64")
+                for unit_ind, unit_id in enumerate(unit_ids):
+                    mapping[unit_id] = unit_ind
+                spikes["unit_index"] = mapping[spike_clusters]
+            else:
+                sort_idx = np.argsort(unit_ids)
+                pos = np.searchsorted(unit_ids[sort_idx], spike_clusters)
+                spikes["unit_index"] = sort_idx[pos]
         # This is useless because phy is always one segment
         # spikes["segment_index"] = 0
 
