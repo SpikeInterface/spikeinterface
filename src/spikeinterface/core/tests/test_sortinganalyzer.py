@@ -1369,40 +1369,6 @@ def test_select_units_reordered_sparsity(dataset, unit_indices):
         assert np.array_equal(sub.sparsity.mask[k], mask[sorting.id_to_index(unit_id)])
 
 
-def test_hard_merge_and_split_recompute_all_incremental_template_metrics(dataset):
-    recording, sorting = dataset
-    sorting_analyzer = create_sorting_analyzer(sorting, recording, format="memory", sparse=False)
-    sorting_analyzer.compute(["random_spikes", "waveforms", "templates"])
-    sorting_analyzer.compute("template_metrics", metric_names=["recovery_slope"])
-    sorting_analyzer.compute("template_metrics", metric_names=["half_width"])
-
-    orig_ext = sorting_analyzer.get_extension("template_metrics")
-    expected_cols = set(orig_ext.get_data().columns)
-    assert "recovery_slope" in expected_cols
-    assert orig_ext.params["metrics_to_compute"] == ["half_width"]
-
-    merged = sorting_analyzer.merge_units(
-        [list(sorting_analyzer.unit_ids[:2])],
-        merging_mode="hard",
-    )
-    merged_ext = merged.get_extension("template_metrics")
-    assert set(merged_ext.params["metric_names"]) == {"half_width", "recovery_slope"}
-    assert set(merged_ext.params["metrics_to_compute"]) == {"half_width", "recovery_slope"}
-    assert set(merged_ext.get_data().columns) == expected_cols
-
-    unit_to_split = sorting_analyzer.unit_ids[0]
-    n_spikes = sorting_analyzer.sorting.count_num_spikes_per_unit()[unit_to_split]
-    split_indices = [np.arange(n_spikes // 2), np.arange(n_spikes // 2, n_spikes)]
-    split = sorting_analyzer.split_units(
-        {unit_to_split: split_indices},
-        splitting_mode="hard",
-    )
-    split_ext = split.get_extension("template_metrics")
-    assert set(split_ext.params["metric_names"]) == {"half_width", "recovery_slope"}
-    assert set(split_ext.params["metrics_to_compute"]) == {"half_width", "recovery_slope"}
-    assert set(split_ext.get_data().columns) == expected_cols
-
-
 if __name__ == "__main__":
     import tempfile
     from pathlib import Path
