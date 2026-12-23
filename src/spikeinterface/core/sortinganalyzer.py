@@ -1754,7 +1754,9 @@ class SortingAnalyzer:
                         **job_kwargs,
                     )
                 elif merging_mode == "hard":
-                    recompute_dict[extension_name] = extension.params
+                    params = dict(extension.params)
+                    params.pop("metrics_to_compute", None)
+                    recompute_dict[extension_name] = params
             else:
                 # split
                 if splitting_mode == "soft":
@@ -1762,7 +1764,9 @@ class SortingAnalyzer:
                         new_sorting_analyzer, split_units=split_units, new_unit_ids=split_new_unit_ids, verbose=verbose
                     )
                 elif splitting_mode == "hard":
-                    recompute_dict[extension_name] = extension.params
+                    params = dict(extension.params)
+                    params.pop("metrics_to_compute", None)
+                    recompute_dict[extension_name] = params
 
         if len(recompute_dict) > 0:
             new_sorting_analyzer.compute_several_extensions(recompute_dict, save=True, verbose=verbose, **job_kwargs)
