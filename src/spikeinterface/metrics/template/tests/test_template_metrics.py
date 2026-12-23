@@ -151,8 +151,8 @@ class TestTemplateMetrics(AnalyzerExtensionCommonTestSuite):
 
 
 def test_hard_merge_and_split_recompute_all_incremental_template_metrics(small_sorting_analyzer):
-    sorting_analyzer = small_sorting_analyzer
-    sorting_analyzer.compute("template_metrics", metric_names=["recovery_slope"])
+    sorting_analyzer = small_sorting_analyzer.copy()
+    sorting_analyzer.compute("template_metrics", metric_names=["recovery_slope"], delete_existing_metrics=True)
     sorting_analyzer.compute("template_metrics", metric_names=["half_width"])
 
     orig_ext = sorting_analyzer.get_extension("template_metrics")
