@@ -196,6 +196,7 @@ class BasePhyKilosortSortingExtractor(BaseSorting):
                     else:
                         new_si_id = si_id
                     unit_ids[i] = new_si_id
+                unit_ids = unit_ids.astype("int64")
             else:
                 existing_ids = {str(v) for v in si_series.dropna()}
                 phy_idx = 0
@@ -217,9 +218,6 @@ class BasePhyKilosortSortingExtractor(BaseSorting):
             sort_idx = np.argsort(from_values)
             idx = np.searchsorted(from_values, spike_clusters_clean, sorter=sort_idx)
             spike_clusters_new = unit_ids[sort_idx][idx]
-
-            if is_numeric_si_ids:
-                unit_ids = unit_ids.astype("int64")
             spike_clusters_clean = spike_clusters_new
             del cluster_info["si_unit_id"]
         else:
