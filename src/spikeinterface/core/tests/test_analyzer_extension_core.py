@@ -6,11 +6,13 @@ from pathlib import Path
 
 from spikeinterface.core import generate_ground_truth_recording
 from spikeinterface.core import create_sorting_analyzer
+from spikeinterface.core import aggregate_channels
 from spikeinterface.core import Templates
 
 from spikeinterface.core.sortinganalyzer import _get_children_dependencies
 
 import numpy as np
+from probeinterface import ProbeGroup, generate_linear_probe
 
 analyzer_formats = ("memory", "binary_folder", "zarr")
 
@@ -267,6 +269,41 @@ def test_ComputeTemplates(format, sparse, create_cache_folder):
     # plt.show()
 
     _check_result_extension(sorting_analyzer, "templates", cache_folder)
+
+
+def test_ComputeTemplates_with_probegroup():
+    """Test `get_data` for the templates extension with `Templates` output,
+    when analyzer has a probegroup rather than a probe."""
+    recording, sorting = generate_ground_truth_recording(durations=[10.0], num_channels=8, num_units=4, seed=0)
+
+    # interleaved wiring, so that the order of contacts is not the order of channels
+    probegroup = ProbeGroup()
+    for i in range(2):
+        probe = generate_linear_probe(num_elec=4, contact_shapes="square", contact_shape_params={"width": 5})
+        probe.move([i * 200, 0])
+        probe.set_device_channel_indices(np.arange(4) * 2 + i)
+        probegroup.add_probe(probe)
+    recording.set_probegroup(probegroup)
+
+    sorting_analyzer = create_sorting_analyzer(sorting, recording, sparse=False)
+    sorting_analyzer.compute(["random_spikes", "templates"])
+    ext = sorting_analyzer.get_extension("templates")
+    for templates in (ext.get_data(outputs="Templates"), ext.get_templates(outputs="Templates")):
+        np.testing.assert_array_equal(templates.get_channel_locations(), sorting_analyzer.get_channel_locations())
+        assert np.all(templates.probe.contact_shapes == "square")
+
+    # aggregated recordings can have probes with the same contact positions
+    recordings = []
+    for channel_ids in (recording.channel_ids[:4], recording.channel_ids[4:]):
+        sub_recording = recording.select_channels(channel_ids)
+        probe = generate_linear_probe(num_elec=4)
+        probe.set_device_channel_indices(np.arange(4))
+        sub_recording.set_probe(probe)
+        recordings.append(sub_recording)
+    sorting_analyzer = create_sorting_analyzer(sorting, aggregate_channels(recordings), sparse=False)
+    sorting_analyzer.compute(["random_spikes", "templates"])
+    with pytest.raises(ValueError, match="Contact positions must be unique"):
+        sorting_analyzer.get_extension("templates").get_data(outputs="Templates")
 
 
 @pytest.mark.parametrize("format", ["memory", "binary_folder", "zarr"])
