@@ -6,15 +6,13 @@ import numpy as np
 from spikeinterface.core import BaseRecording
 from spikeinterface.core.job_tools import fix_job_kwargs, TimeSeriesChunkExecutor
 
-from spikeinterface.preprocessing import common_reference, highpass_filter
-
 _RMS_SUMMARY_COLUMNS = ("channel_id", "rms_median", "rms_median_all_channels_q10", "rms_median_all_channels_q90")
 
 
 def raw_data_quality_metrics(
     raw_ap: BaseRecording,
+    preprocessed_ap: BaseRecording,
     raw_lfp: BaseRecording | None = None,
-    preprocessed_ap: BaseRecording | None = None,
     first_chunk_time_s: float = 0.0,
     chunk_size_s: float = 1.0,
     num_chunks: int = 30,
@@ -22,6 +20,7 @@ def raw_data_quality_metrics(
     compute_rolling_rms_for: str | tuple = ("raw_ap", "preprocessed_ap"),
     verbose: bool = False,
     return_recordings_dict: bool = False,
+    folder: Path | str | None = None,
     **job_kwargs,
 ):
     """Compute raw data quality metrics for the provided recordings.
@@ -38,54 +37,51 @@ def raw_data_quality_metrics(
     recording. This is used to generate plots rather than compute metrics.
 
     Sampled RMS summaries and PSD are always computed on the raw recording, the preprocessed recording and
-    LFP recording (if provided). If no AP-preprocessed recording is used, the data is filtered
-    and common median referenced.
+    LFP recording (if provided).
 
     Parameters
-    ---------
-
-    raw_ap :
+    ----------
+    raw_ap : BaseRecording
         The raw AP-band recording (i.e. has not been preprocessed).
-    raw_lfp :
+    preprocessed_ap : BaseRecording
+        The preprocessed AP-band recording.
+    raw_lfp : BaseRecording | None, default: None
         The unprocessed LFP-band recording.
-    preprocessed_ap :
-        The preprocessed AP-band recording. This can be included to use a recording
-        preprocessed to your steps, otherwise if ``None`` a standard 300 Hz highpass
-        filter and common median referencing is used.
-    first_chunk_time_s :
+    first_chunk_time_s : float, default: 0.0
         The time of the first chunk for non-consecutive uniform sampling used
         for RMS median, quantiles and PSD computation. This is relative to the
         start of each segment (the segment start time is not taken into account).
-    chunk_size_s :
+    chunk_size_s : float, default: 1.0
         The size of the chunks for non-consecutive uniform sampling used
         for RMS median, quantiles and PSD computation. Uses the IBLs 1s default.
-    num_chunks :
+    num_chunks : int, default: 30
         The number of chunks for non-consecutive uniform sampling used
         for RMS median, quantiles and PSD computation.
     rolling_rms_window_size_s : float, default: 3.0
         The window size used for the consecutive windows across which
         the 'rolling' RMS is computed.
-    compute_rolling_rms_for : "all" | tuple
+    compute_rolling_rms_for : "all" | tuple of str, default: ("raw_ap", "preprocessed_ap")
         Names must be from the set of "raw_ap", "preprocessed_ap" and "raw_lfp".
-        By default, rolling RMS is computed for "raw_ap" and "preprocessed_ap".
-        Use "all" to include all available recordings.
-    verbose :
+        Use "all" to include all available recordings or an empty tuple to skip rolling RMS.
+    verbose : bool, default: False
         Whether to print the progress of the quality metric computation.
     return_recordings_dict : bool, default: False
         If True, return (results, recordings) for plotting. Otherwise return only results.
+    folder : Path | str | None, default: None
+        If provided, write one RMS summary CSV per recording and segment using
+        :func:`write_rms_summary_csvs`. Existing files with matching names are overwritten.
+        If None, no files are written.
     **job_kwargs : dict
         Keyword arguments forwarded to :class:`TimeSeriesChunkExecutor` (e.g. ``n_jobs``).
         This must not contain arguments related to chunk-size, as these are set by this module.
 
     Returns
-    ------
-
+    -------
     results : dict
         A dictionary with keys ``"chunked_results"`` and ``"rolling_rms"``, described below.
     recordings : dict, optional
         Only returned when ``return_recordings_dict=True``.
-        Recordings used for computation, keyed by recording name. Includes the
-        preprocessed AP recording even when it was created internally.
+        Recordings used for computation, keyed by recording name.
 
     Notes
     -----
@@ -123,7 +119,9 @@ def raw_data_quality_metrics(
 
     Examples
     --------
-    >>> results, recordings_dict = raw_data_quality_metrics(raw_ap, return_recordings_dict=True)
+    >>> results, recordings_dict = raw_data_quality_metrics(
+    ...     raw_ap, preprocessed_ap, folder="quality_metrics", return_recordings_dict=True
+    ... )
     >>> widget = plot_raw_data_quality_metrics(results, recordings_dict, show_channel_ids=True)
 
     References
@@ -133,10 +131,6 @@ def raw_data_quality_metrics(
 
     """
     sparse_job_kwargs, rolling_job_kwargs = _get_job_kwargs(job_kwargs, chunk_size_s, rolling_rms_window_size_s)
-
-    if preprocessed_ap is None:
-        preprocessed_ap = highpass_filter(raw_ap, freq_min=300)
-        preprocessed_ap = common_reference(preprocessed_ap, operator="median")
 
     recordings = {
         "raw_ap": raw_ap,
@@ -158,18 +152,15 @@ def raw_data_quality_metrics(
         if verbose:
             print(f"Running quality metrics for: {recording_name}")
 
-        # Generate slices for chunking for rms and psd fast computation
-        sparse_slices_for_recording = _generate_skipped_chunk_slices(
+        # Sample equal-length chunks so all periodograms share a frequency grid.
+        slices = _generate_skipped_chunk_slices(
             recording,
             first_chunk_time_s=first_chunk_time_s,
             chunk_size_s=chunk_size_s,
             num_chunks=num_chunks,
         )
 
-        # Compute the RMS and PSD over these sparsely samples chunks
-        chunk_results = _compute_rms_psd_over_sparse_chunks(
-            recording, sparse_slices_for_recording, verbose, sparse_job_kwargs
-        )
+        chunk_results = _compute_rms_psd(recording, slices, verbose, sparse_job_kwargs)
         chunk_results["channel_ids"] = recording.get_channel_ids().copy()
 
         all_chunk_results[recording_name] = chunk_results
@@ -187,6 +178,9 @@ def raw_data_quality_metrics(
         "chunked_results": all_chunk_results,
         "rolling_rms": all_rolling_rms,
     }
+    if folder is not None:
+        write_rms_summary_csvs(folder, results)
+
     if return_recordings_dict:
         return results, recordings
     return results
@@ -225,17 +219,14 @@ def _get_job_kwargs(job_kwargs, chunk_size_s, rolling_rms_window_size_s):
     return sparse_job_kwargs, rolling_job_kwargs
 
 
-def _compute_rms_psd_over_sparse_chunks(recording, sparse_slices_for_recording, verbose, job_kwargs):
-    """
-    Compute the RMS metrics and PSD over uniformly sampled sparse chunks in parallel.
+def _compute_rms_psd(recording, slices, verbose, job_kwargs):
+    """Compute RMS summaries and average PSD per segment over equal-length chunks.
 
-    The `TimeSeriesChunkExecutor` returns a list of tuple in the form (segment index, rms, ...)
-    We first unnpack this to that all metrics are organised into separate arrays, by segment.
-    The statistics (e.g. median, 10-90 quantiles) are computed over the chunks.
+    Slices can be consecutive or spaced apart. Each segment needs at least one chunk.
     """
     executor = TimeSeriesChunkExecutor(
         recording,
-        _compute_rms_psd,
+        _compute_rms_psd_chunk,
         _init_rms_worker,
         (recording,),
         job_name="compute_rms",
@@ -243,7 +234,7 @@ def _compute_rms_psd_over_sparse_chunks(recording, sparse_slices_for_recording, 
         handle_returns=True,
         **job_kwargs,
     )
-    results_per_chunk = executor.run(slices=sparse_slices_for_recording)
+    results_per_chunk = executor.run(slices=slices)
 
     # Unpack the (segment_index, rms, ...) per-chunk results into single arrays
     # organized by segment and result type
@@ -292,12 +283,12 @@ def _compute_rolling_rms(recording, verbose, job_kwargs):
     Compute the 'rolling' RMS i.e. RMS of consecutive chunks of size ``rolling_rms_window_size_s``
     Note ``rolling_rms_window_size_s`` is set in on the job_kwargs in `get_job_kwargs`.
 
-    Run in parallel and unpack the rseults into per-segment arrays for "rms" and "times",
+    Run in parallel and unpack the results into per-segment arrays for "rms" and "times",
     where "rms" is the rms computed over each chunk and "times" are the center time for each chunk.
     """
     executor = TimeSeriesChunkExecutor(
         recording,
-        _compute_rms_with_times,
+        _compute_rolling_rms_chunk,
         _init_rms_worker,
         (recording,),
         job_name="compute_rolling_rms",
@@ -331,7 +322,7 @@ def _init_rms_worker(recording):
     }
 
 
-def _compute_rms_psd(segment_index, start_frame, end_frame, worker_context):
+def _compute_rms_psd_chunk(segment_index, start_frame, end_frame, worker_context):
     """
     Compute the RMS and PSD for an indivudal chunk.
     """
@@ -362,7 +353,7 @@ def _compute_rms_psd(segment_index, start_frame, end_frame, worker_context):
     return segment_index, rms, frequencies, psd
 
 
-def _compute_rms_with_times(segment_index, start_frame, end_frame, worker_context):
+def _compute_rolling_rms_chunk(segment_index, start_frame, end_frame, worker_context):
     """
     Compute the RMS and time center for each chunk.
     """
@@ -457,7 +448,7 @@ def write_rms_summary_csvs(folder: Path | str, results: dict):
 
     Examples
     --------
-    >>> results = raw_data_quality_metrics(raw_ap)
+    >>> results = raw_data_quality_metrics(raw_ap, preprocessed_ap)
     >>> write_rms_summary_csvs("quality_metrics", results)
     """
     folder = Path(folder)

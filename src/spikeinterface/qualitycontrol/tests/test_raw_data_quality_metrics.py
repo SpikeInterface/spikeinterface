@@ -187,6 +187,7 @@ class TestRawDataQualityMetrics:
 
         results = raw_data_quality_metrics(
             recording,
+            preprocessed_ap=recording,
             chunk_size_s=0.5,
             num_chunks=2,
             rolling_rms_window_size_s=window_size_s,
@@ -233,7 +234,9 @@ class TestRawDataQualityMetrics:
         if compute_rolling_rms_for is not None:
             metrics_kwargs["compute_rolling_rms_for"] = compute_rolling_rms_for
 
-        results, recordings = raw_data_quality_metrics(recording, return_recordings_dict=True, **metrics_kwargs)
+        results, recordings = raw_data_quality_metrics(
+            recording, preprocessed_ap=recording, return_recordings_dict=True, **metrics_kwargs
+        )
 
         # All metrics are always computed when available
         expected_chunked_names = {"raw_ap", "preprocessed_ap"}
@@ -250,30 +253,25 @@ class TestRawDataQualityMetrics:
         for chunked_metrics in results["chunked_results"].values():
             assert set(chunked_metrics) == {"rms_median", "rms_quantile", "psd", "freqs", "channel_ids"}
 
-    def test_default_preprocessing(self):
-        """
-        Test that when `preprocessed_ap` is not given, the metrics match
-        those of a 300 Hz highpass filter followed by common median reference.
-        """
+    def test_rms_summary_folder(self, tmp_path):
+        """Export both AP summaries while returning metrics and the supplied recordings."""
         recording = generate_recording(num_channels=4, durations=[2.0], seed=0)
-        metrics_kwargs = dict(chunk_size_s=0.5, num_chunks=2, compute_rolling_rms_for=())
-
-        results, recordings = raw_data_quality_metrics(recording, return_recordings_dict=True, **metrics_kwargs)
-
-        expected_preprocessed = common_reference(highpass_filter(recording, freq_min=300), operator="median")
-        expected_results, supplied = raw_data_quality_metrics(
-            recording, preprocessed_ap=expected_preprocessed, return_recordings_dict=True, **metrics_kwargs
+        preprocessed = common_reference(highpass_filter(recording, freq_min=300), operator="median")
+        folder = tmp_path / "summaries"
+        results, recordings = raw_data_quality_metrics(
+            recording,
+            preprocessed,
+            chunk_size_s=0.5,
+            num_chunks=2,
+            compute_rolling_rms_for=(),
+            return_recordings_dict=True,
+            folder=folder,
         )
-        assert supplied["preprocessed_ap"] is expected_preprocessed
-        np.testing.assert_allclose(
-            recordings["preprocessed_ap"].get_traces(end_frame=100), expected_preprocessed.get_traces(end_frame=100)
-        )
-
-        chunked_metrics = results["chunked_results"]["preprocessed_ap"]
-        expected_chunked_metrics = expected_results["chunked_results"]["preprocessed_ap"]
-        for metric_name in ["rms_median", "rms_quantile", "psd"]:
-            assert np.allclose(chunked_metrics[metric_name][0], expected_chunked_metrics[metric_name][0])
-        assert not np.allclose(chunked_metrics["rms_median"][0], results["chunked_results"]["raw_ap"]["rms_median"][0])
+        assert recordings["preprocessed_ap"] is preprocessed
+        for name in ("raw_ap", "preprocessed_ap"):
+            with (folder / f"{name}.csv").open(newline="") as file:
+                medians = [float(row["rms_median"]) for row in csv.DictReader(file)]
+            np.testing.assert_allclose(medians, results["chunked_results"][name]["rms_median"][0])
 
     def test_multiprocessing_gives_same_results(self):
         """
@@ -282,8 +280,9 @@ class TestRawDataQualityMetrics:
         recording = generate_recording(num_channels=4, durations=[3.0, 2.0], seed=0)
         kwargs = dict(chunk_size_s=0.5, num_chunks=3, rolling_rms_window_size_s=0.5)
 
-        results = raw_data_quality_metrics(recording, n_jobs=1, **kwargs)
-        results_parallel = raw_data_quality_metrics(recording, n_jobs=2, **kwargs)
+        preprocessed = highpass_filter(recording, freq_min=300)
+        results = raw_data_quality_metrics(recording, preprocessed, n_jobs=1, **kwargs)
+        results_parallel = raw_data_quality_metrics(recording, preprocessed, n_jobs=2, **kwargs)
 
         for recording_name in ["raw_ap", "preprocessed_ap"]:
             chunked_metrics = results["chunked_results"][recording_name]
@@ -311,10 +310,10 @@ class TestRawDataQualityMetrics:
         recording = self.make_recording(np.zeros((2000, 2)))
 
         with pytest.raises(ValueError, match="requires raw_lfp"):
-            raw_data_quality_metrics(recording, num_chunks=1, compute_rolling_rms_for=("raw_lfp",))
+            raw_data_quality_metrics(recording, recording, num_chunks=1, compute_rolling_rms_for=("raw_lfp",))
 
         with pytest.raises(ValueError, match="sets the chunk size internally"):
-            raw_data_quality_metrics(recording, num_chunks=1, chunk_duration=1.0)
+            raw_data_quality_metrics(recording, recording, num_chunks=1, chunk_duration=1.0)
 
         with pytest.raises(ValueError, match="shorter than chunk_size_s"):
             _generate_skipped_chunk_slices(recording, chunk_size_s=2.0, num_chunks=1)
@@ -331,12 +330,12 @@ class TestRawDataQualityMetrics:
         signs = np.tile([1.0, -1.0], 1000)[:, None]
         first = signs * [1.0, 2.0] / GAIN
         second = signs * [3.0, 4.0] / GAIN
-        results, _ = raw_data_quality_metrics(
+        results = raw_data_quality_metrics(
             self.make_recording(first),
+            preprocessed_ap=self.make_recording(second),
             raw_lfp=self.make_recording([first, second]),
             num_chunks=1,
             rolling_rms_window_size_s=1.0,
-            return_recordings_dict=True,
         )
         folder = tmp_path / "csvs"
         write_rms_summary_csvs(folder, results)

@@ -24,8 +24,12 @@ class RawDataQualityMetricsWidget(BaseWidget):
     order_by_depth : bool, default: True
         Order channels by depth when a recording with channel locations is supplied.
         Otherwise, warn and retain recording order. The lowest channel is at the bottom.
+    backend : str | None, default: None
+        Plotting backend. None uses the configured default, initially "matplotlib".
     show_channel_ids : bool, default: False
         Label up to eight channels on the y-axis of each heatmap.
+    **backend_kwargs : dict
+        Additional keyword arguments for the plotting backend, such as ``figsize``.
     """
 
     def __init__(
