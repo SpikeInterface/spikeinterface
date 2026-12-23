@@ -214,7 +214,7 @@ class TestRawDataQualityMetrics:
     @pytest.mark.parametrize(
         "compute_rolling_rms_for, with_lfp, expected_rolling_rms_names",
         [
-            (None, True, {"preprocessed_ap"}),
+            (None, True, {"raw_ap", "preprocessed_ap"}),
             ((), True, set()),
             (("raw_lfp",), True, {"raw_lfp"}),
             ("all", False, {"raw_ap", "preprocessed_ap"}),
@@ -233,7 +233,7 @@ class TestRawDataQualityMetrics:
         if compute_rolling_rms_for is not None:
             metrics_kwargs["compute_rolling_rms_for"] = compute_rolling_rms_for
 
-        results = raw_data_quality_metrics(recording, **metrics_kwargs)
+        results, recordings = raw_data_quality_metrics(recording, return_recordings_dict=True, **metrics_kwargs)
 
         # All metrics are always computed when available
         expected_chunked_names = {"raw_ap", "preprocessed_ap"}
@@ -243,6 +243,10 @@ class TestRawDataQualityMetrics:
         # Rolling RMS is
         assert set(results["rolling_rms"]) == expected_rolling_rms_names
         assert set(results["chunked_results"]) == expected_chunked_names
+        assert set(recordings) == expected_chunked_names
+        assert recordings["raw_ap"] is recording
+        if with_lfp:
+            assert recordings["raw_lfp"] is recording
         for chunked_metrics in results["chunked_results"].values():
             assert set(chunked_metrics) == {"rms_median", "rms_quantile", "psd", "freqs", "channel_ids"}
 
@@ -254,10 +258,16 @@ class TestRawDataQualityMetrics:
         recording = generate_recording(num_channels=4, durations=[2.0], seed=0)
         metrics_kwargs = dict(chunk_size_s=0.5, num_chunks=2, compute_rolling_rms_for=())
 
-        results = raw_data_quality_metrics(recording, **metrics_kwargs)
+        results, recordings = raw_data_quality_metrics(recording, return_recordings_dict=True, **metrics_kwargs)
 
         expected_preprocessed = common_reference(highpass_filter(recording, freq_min=300), operator="median")
-        expected_results = raw_data_quality_metrics(recording, preprocessed_ap=expected_preprocessed, **metrics_kwargs)
+        expected_results, supplied = raw_data_quality_metrics(
+            recording, preprocessed_ap=expected_preprocessed, return_recordings_dict=True, **metrics_kwargs
+        )
+        assert supplied["preprocessed_ap"] is expected_preprocessed
+        np.testing.assert_allclose(
+            recordings["preprocessed_ap"].get_traces(end_frame=100), expected_preprocessed.get_traces(end_frame=100)
+        )
 
         chunked_metrics = results["chunked_results"]["preprocessed_ap"]
         expected_chunked_metrics = expected_results["chunked_results"]["preprocessed_ap"]
@@ -314,33 +324,33 @@ class TestRawDataQualityMetrics:
 
     def test_write_rms_summary_csvs(self, tmp_path):
         """
-        Test one CSV is written per recording, with a summary row of RMS quantiles
-        followed by per-channel median RMS. Multi-segment columns get a segment suffix.
+        Check segment filenames and verify that only the first channel row
+        contains the segment's all-channel quantiles.
         """
-        chunked_results = {
-            "raw_ap": {
-                "channel_ids": np.array(["a", "b"]),
-                "rms_median": [np.array([1.0, 2.0])],
-                "rms_quantile": [np.array([1.1, 1.9])],
-            },
-            "raw_lfp": {
-                "channel_ids": np.array(["a", "b"]),
-                "rms_median": [np.array([1.0, 2.0]), np.array([3.0, 4.0])],
-                "rms_quantile": [np.array([1.1, 1.9]), np.array([3.1, 3.9])],
-            },
+        # Alternating signs give an RMS equal to the amplitude after scaling.
+        signs = np.tile([1.0, -1.0], 1000)[:, None]
+        first = signs * [1.0, 2.0] / GAIN
+        second = signs * [3.0, 4.0] / GAIN
+        results, _ = raw_data_quality_metrics(
+            self.make_recording(first),
+            raw_lfp=self.make_recording([first, second]),
+            num_chunks=1,
+            rolling_rms_window_size_s=1.0,
+            return_recordings_dict=True,
+        )
+        folder = tmp_path / "csvs"
+        write_rms_summary_csvs(folder, results)
+        assert {path.name for path in folder.glob("*.csv")} == {
+            "raw_ap.csv",
+            "preprocessed_ap.csv",
+            "raw_lfp_seg_0.csv",
+            "raw_lfp_seg_1.csv",
         }
 
-        write_rms_summary_csvs(tmp_path / "csvs", chunked_results)
+        header = ["channel_id", "rms_median", "rms_median_all_channels_q10", "rms_median_all_channels_q90"]
+        for filename in ("raw_ap.csv", "raw_lfp_seg_0.csv"):
+            with (folder / filename).open(newline="") as file:
+                assert list(csv.reader(file)) == [header, ["a", "1.0", "1.1", "1.9"], ["b", "2.0", "", ""]]
 
-        with open(tmp_path / "csvs" / "raw_ap.csv", newline="") as file:
-            assert list(csv.reader(file)) == [
-                ["channel_id", "rms_median", "rms_quantile_10", "rms_quantile_90"],
-                ["all_channels", "", "1.1", "1.9"],
-                ["a", "1.0", "", ""],
-                ["b", "2.0", "", ""],
-            ]
-
-        with open(tmp_path / "csvs" / "raw_lfp.csv", newline="") as file:
-            csv_rows = list(csv.DictReader(file))
-        assert csv_rows[0]["rms_quantile_90_seg_1"] == "3.9"
-        assert [row["rms_median_seg_1"] for row in csv_rows[1:]] == ["3.0", "4.0"]
+        with (folder / "raw_lfp_seg_1.csv").open(newline="") as file:
+            assert list(csv.reader(file)) == [header, ["a", "3.0", "3.1", "3.9"], ["b", "4.0", "", ""]]

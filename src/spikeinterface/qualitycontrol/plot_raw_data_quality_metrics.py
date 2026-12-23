@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 
 from spikeinterface.core import order_channels_by_depth
@@ -14,17 +16,28 @@ class RawDataQualityMetricsWidget(BaseWidget):
     Parameters
     ----------
     results : dict
-        Output of ``spikeinterface.qualitycontrol.raw_data_quality_metrics``.
-    recordings : dict
-        Mapping from result names to recordings, used for channel IDs and locations.
+        Metrics returned by ``spikeinterface.qualitycontrol.raw_data_quality_metrics``.
+    recordings_dict : dict
+        Recording dictionary returned by ``raw_data_quality_metrics(..., return_recordings_dict=True)``.
     segment_index : int, default: 0
         Segment to display.
     order_by_depth : bool, default: True
         Order channels by depth when a recording with channel locations is supplied.
-        Otherwise, retain recording order. The lowest channel is at the bottom.
+        Otherwise, warn and retain recording order. The lowest channel is at the bottom.
+    show_channel_ids : bool, default: False
+        Label up to eight channels on the y-axis of each heatmap.
     """
 
-    def __init__(self, results, recordings, segment_index=0, order_by_depth=True, backend=None, **backend_kwargs):
+    def __init__(
+        self,
+        results,
+        recordings_dict,
+        segment_index=0,
+        order_by_depth=True,
+        backend=None,
+        show_channel_ids=False,
+        **backend_kwargs,
+    ):
 
         display_names = {
             "raw_ap": "Raw",
@@ -34,10 +47,15 @@ class RawDataQualityMetricsWidget(BaseWidget):
 
         recording_data = {}
         for recording_name, summary in results["chunked_results"].items():
-            recording = recordings[recording_name]
+            recording = recordings_dict[recording_name]
             channel_indices = np.arange(recording.get_num_channels())
             if order_by_depth and recording.has_channel_location():
                 channel_indices, _ = order_channels_by_depth(recording)
+            elif order_by_depth:
+                warnings.warn(
+                    f"No channel locations for {recording_name}. Using recording order instead of depth order.",
+                    stacklevel=2,
+                )
 
             channel_ids = recording.get_channel_ids()[channel_indices]
 
@@ -58,7 +76,7 @@ class RawDataQualityMetricsWidget(BaseWidget):
                 channel_ids=channel_ids,
             )
 
-        data_plot = dict(recording_data=recording_data)
+        data_plot = dict(recording_data=recording_data, show_channel_ids=show_channel_ids)
         BaseWidget.__init__(self, data_plot, backend=backend, **backend_kwargs)
 
     def plot_matplotlib(self, data_plot, **backend_kwargs):
@@ -120,12 +138,17 @@ class RawDataQualityMetricsWidget(BaseWidget):
             psd_axis.set_xlim(left=0)
             self.figure.colorbar(psd_image, ax=psd_axis, label="PSD (µV²/Hz)")
 
-            num_channels = len(recording_data["channel_ids"])
+            channel_ids = recording_data["channel_ids"]
+            num_channels = len(channel_ids)
+            if data_plot["show_channel_ids"]:
+                tick_indices = np.linspace(0, num_channels - 1, min(8, num_channels), dtype=int)
 
             for axis in (psd_axis, rms_axis):
-                axis.set_yticks([])
+                if data_plot["show_channel_ids"]:
+                    axis.set_yticks(tick_indices, labels=channel_ids[tick_indices])
+                else:
+                    axis.set_yticks([])
                 axis.set_ylim(-0.5, num_channels - 0.5)
-                axis.set_ylabel("Channel")
 
         self.figure.tight_layout()
 

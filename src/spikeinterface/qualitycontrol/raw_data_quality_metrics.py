@@ -8,6 +8,8 @@ from spikeinterface.core.job_tools import fix_job_kwargs, TimeSeriesChunkExecuto
 
 from spikeinterface.preprocessing import common_reference, highpass_filter
 
+_RMS_SUMMARY_COLUMNS = ("channel_id", "rms_median", "rms_median_all_channels_q10", "rms_median_all_channels_q90")
+
 
 def raw_data_quality_metrics(
     raw_ap: BaseRecording,
@@ -17,8 +19,9 @@ def raw_data_quality_metrics(
     chunk_size_s: float = 1.0,
     num_chunks: int = 30,
     rolling_rms_window_size_s: float = 3.0,
-    compute_rolling_rms_for: str | tuple = ("preprocessed_ap",),
+    compute_rolling_rms_for: str | tuple = ("raw_ap", "preprocessed_ap"),
     verbose: bool = False,
+    return_recordings_dict: bool = False,
     **job_kwargs,
 ):
     """Compute raw data quality metrics for the provided recordings.
@@ -64,10 +67,12 @@ def raw_data_quality_metrics(
         the 'rolling' RMS is computed.
     compute_rolling_rms_for : "all" | tuple
         Names must be from the set of "raw_ap", "preprocessed_ap" and "raw_lfp".
-        Use "all" to apply to all available recordings. By default, only
-        "preprocessed_ap" is used, as this step is the slowest to compute.
+        By default, rolling RMS is computed for "raw_ap" and "preprocessed_ap".
+        Use "all" to include all available recordings.
     verbose :
         Whether to print the progress of the quality metric computation.
+    return_recordings_dict : bool, default: False
+        If True, return (results, recordings) for plotting. Otherwise return only results.
     **job_kwargs : dict
         Keyword arguments forwarded to :class:`TimeSeriesChunkExecutor` (e.g. ``n_jobs``).
         This must not contain arguments related to chunk-size, as these are set by this module.
@@ -75,7 +80,15 @@ def raw_data_quality_metrics(
     Returns
     ------
 
-    A dictionary with keys ``"chunked_results"`` and ``"rolling_rms"``.
+    results : dict
+        A dictionary with keys ``"chunked_results"`` and ``"rolling_rms"``, described below.
+    recordings : dict, optional
+        Only returned when ``return_recordings_dict=True``.
+        Recordings used for computation, keyed by recording name. Includes the
+        preprocessed AP recording even when it was created internally.
+
+    Notes
+    -----
 
     ``"chunked_results"`` :
         A dictionary with keys [recording_name][metric][segment_index]. The
@@ -107,6 +120,11 @@ def raw_data_quality_metrics(
         where "rms" gives the rolling RMS across the recording and "times" gives the
         center time for each corresponding RMS measurement. Empty when
         ``compute_rolling_rms_for=()``.
+
+    Examples
+    --------
+    >>> results, recordings_dict = raw_data_quality_metrics(raw_ap, return_recordings_dict=True)
+    >>> widget = plot_raw_data_quality_metrics(results, recordings_dict, show_channel_ids=True)
 
     References
     ----------
@@ -169,6 +187,8 @@ def raw_data_quality_metrics(
         "chunked_results": all_chunk_results,
         "rolling_rms": all_rolling_rms,
     }
+    if return_recordings_dict:
+        return results, recordings
     return results
 
 
@@ -417,49 +437,53 @@ def _generate_skipped_chunk_slices(
     return slices
 
 
-def write_rms_summary_csvs(folder: Path | str, chunked_results: dict):
-    """Write one RMS summary CSV per recording type.
+def write_rms_summary_csvs(folder: Path | str, results: dict):
+    """Write one RMS summary CSV per recording type and segment.
+
+    Single-segment recordings use the recording name (e.g. ``raw_ap.csv``).
+    Multi-segment recordings include a zero-based suffix (e.g. ``raw_ap_seg_0.csv``).
 
     Parameters
     ----------
     folder : Path | str
         Output directory, created if needed. Existing CSVs with the same names
         are overwritten.
-    chunked_results : dict
-        The ``results["chunked_results"]`` dictionary returned by
-        :func:`raw_data_quality_metrics`. Each CSV contains one row per channel
-        for median RMS and an ``all_channels`` row for the 10th and 90th
-        percentiles. Multi-segment columns have a segment suffix.
+    results : dict
+        The full metrics dictionary returned by
+        :func:`raw_data_quality_metrics`. Each row contains a channel ID and its
+        median RMS. Only the first row includes the 10th and 90th percentiles
+        of the median RMS across all channels in that segment.
         PSD and rolling RMS arrays are not exported.
 
     Examples
     --------
     >>> results = raw_data_quality_metrics(raw_ap)
-    >>> write_rms_summary_csvs("quality_metrics", results["chunked_results"])
+    >>> write_rms_summary_csvs("quality_metrics", results)
     """
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
 
-    for recording_name, metrics in chunked_results.items():
+    for recording_name, metrics in results["chunked_results"].items():
         num_segments = len(metrics["rms_median"])
-        columns = ["channel_id"]
-        channel_rows = [{"channel_id": channel_id} for channel_id in metrics["channel_ids"]]
-        summary_row = {"channel_id": "all_channels"}
+        segments = zip(metrics["rms_median"], metrics["rms_quantile"])
 
-        for segment_index in range(num_segments):
+        for segment_index, (medians, quantiles) in enumerate(segments):
             suffix = f"_seg_{segment_index}" if num_segments > 1 else ""
-            median_column = f"rms_median{suffix}"
-            p10_column = f"rms_quantile_10{suffix}"
-            p90_column = f"rms_quantile_90{suffix}"
-            columns.extend((median_column, p10_column, p90_column))
+            rows = _rms_summary_rows(metrics["channel_ids"], medians, quantiles)
 
-            for channel_index, row in enumerate(channel_rows):
-                row[median_column] = metrics["rms_median"][segment_index][channel_index]
+            with (folder / f"{recording_name}{suffix}.csv").open("w", newline="", encoding="utf-8") as file:
+                csv.writer(file).writerows(rows)
 
-            summary_row[p10_column], summary_row[p90_column] = metrics["rms_quantile"][segment_index]
 
-        with (folder / f"{recording_name}.csv").open("w", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(file, fieldnames=columns)
-            writer.writeheader()
-            writer.writerow(summary_row)
-            writer.writerows(channel_rows)
+def _rms_summary_rows(channel_ids, medians, quantiles) -> list[list]:
+    """Build the CSV rows (header included) for one segment of one recording.
+
+    The all-channel quantiles describe the segment rather than a channel, so
+    they are written on the first channel row only and left blank elsewhere.
+    """
+    rows = [list(_RMS_SUMMARY_COLUMNS)]
+    for channel_index, (channel_id, median) in enumerate(zip(channel_ids, medians)):
+        segment_cells = quantiles if channel_index == 0 else ("", "")
+        rows.append([channel_id, median, *segment_cells])
+
+    return rows
