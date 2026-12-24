@@ -5,6 +5,11 @@ from spikeinterface.preprocessing.filter import fix_dtype
 from spikeinterface.core import order_channels_by_depth, get_chunk_with_margin, get_noise_levels
 from spikeinterface.core.core_tools import define_function_handling_dict_from_class
 
+# Above this number of channels the spatial filter is applied with scipy instead of as a matrix product.
+# The matrix product costs O(num_channels**2) per sample and the scipy filter O(num_channels), so the
+# filter wins for very wide recordings (the two are about equal around 4000 channels).
+MAX_CHANNELS_FOR_FILTER_MATRIX = 2048
+
 
 class HighpassSpatialFilterRecording(BasePreprocessor):
     """
@@ -206,6 +211,13 @@ class HighPassSpatialFilterSegment(BasePreprocessorSegment):
         self.order_r = order_r
         # get filter params
         self.sos_filter = sos_filter
+        # The padding, taper, filter and un-padding act on the channel axis only, in the same way for
+        # every sample, and each of them is linear. Together they are one (num_channels, num_channels)
+        # matrix, which is much faster to apply than running the filter along every sample.
+        if n_channels <= MAX_CHANNELS_FOR_FILTER_MATRIX:
+            self.spatial_filter_matrix = pad_taper_filter(np.eye(n_channels), n_channel_pad, self.taper, sos_filter)
+        else:
+            self.spatial_filter_matrix = None
         self.dtype = dtype
         self.epsilon_values_for_agc = epsilon * np.array(rms_values)
 
@@ -235,23 +247,11 @@ class HighPassSpatialFilterSegment(BasePreprocessorSegment):
             traces, agc_gains = agc(traces, window=self.window, epsilons=self.epsilon_values_for_agc)
         else:
             agc_gains = None
-        # pad the array with a mirrored version of itself and apply a cosine taper
-        if self.n_channel_pad > 0:
-            traces = np.c_[
-                np.fliplr(traces[:, : self.n_channel_pad]), traces, np.fliplr(traces[:, -self.n_channel_pad :])
-            ]
-        # apply tapering
-        if self.taper is not None:
-            traces = traces * self.taper[np.newaxis, :]
-
-        # apply actual HP filter
-        from scipy.signal import sosfiltfilt
-
-        traces = sosfiltfilt(self.sos_filter, traces, axis=1)
-
-        # remove padding
-        if self.n_channel_pad > 0:
-            traces = traces[:, self.n_channel_pad : -self.n_channel_pad]
+        # pad with a mirrored version, taper, apply the HP filter along channels and remove the padding
+        if self.spatial_filter_matrix is not None:
+            traces = traces @ self.spatial_filter_matrix
+        else:
+            traces = pad_taper_filter(traces, self.n_channel_pad, self.taper, self.sos_filter)
 
         # remove AGC gains
         if agc_gains is not None:
@@ -274,6 +274,45 @@ class HighPassSpatialFilterSegment(BasePreprocessorSegment):
 highpass_spatial_filter = define_function_handling_dict_from_class(
     source_class=HighpassSpatialFilterRecording, name="highpass_spatial_filter"
 )
+
+
+def pad_taper_filter(traces, n_channel_pad, taper, sos_filter):
+    """
+    Spatial high-pass filter of traces along the channel axis.
+
+    Pads the channels with a mirrored version of the edges, applies a taper, filters forward and
+    backward along channels, and removes the padding. Every step is linear in `traces` and acts on
+    each sample separately, so `pad_taper_filter(traces, ...)` equals
+    `traces @ pad_taper_filter(np.eye(num_channels), ...)`.
+
+    Parameters
+    ----------
+    traces : np.ndarray
+        Traces of shape (num_samples, num_channels), ordered by depth
+    n_channel_pad : int
+        Number of channels to pad on each side
+    taper : np.ndarray | None
+        Taper of length num_channels + 2 * n_channel_pad, or None
+    sos_filter : np.ndarray
+        Second-order sections of the high-pass filter
+
+    Returns
+    -------
+    filtered_traces : np.ndarray
+        Filtered traces of shape (num_samples, num_channels)
+    """
+    from scipy.signal import sosfiltfilt
+
+    if n_channel_pad > 0:
+        traces = np.c_[np.fliplr(traces[:, :n_channel_pad]), traces, np.fliplr(traces[:, -n_channel_pad:])]
+    if taper is not None:
+        traces = traces * taper[np.newaxis, :]
+
+    traces = sosfiltfilt(sos_filter, traces, axis=1)
+
+    if n_channel_pad > 0:
+        traces = traces[:, n_channel_pad:-n_channel_pad]
+    return traces
 
 
 # -----------------------------------------------------------------------------------------------
@@ -309,9 +348,13 @@ def agc(traces, window, epsilons):
 
     dead_channels = np.sum(gain, axis=0) == 0
 
-    traces[:, ~dead_channels] = traces[:, ~dead_channels] / np.maximum(
-        epsilons[~dead_channels], gain[:, ~dead_channels]
-    )
+    if np.any(dead_channels):
+        traces[:, ~dead_channels] = traces[:, ~dead_channels] / np.maximum(
+            epsilons[~dead_channels], gain[:, ~dead_channels]
+        )
+    else:
+        # same values, without copying the traces and gains through a boolean mask
+        traces /= np.maximum(epsilons, gain)
 
     return traces, gain
 
