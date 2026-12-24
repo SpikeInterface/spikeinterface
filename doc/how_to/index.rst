@@ -14,6 +14,7 @@ Guides on how to solve specific, short problems in SpikeInterface. Learn how to.
     ../forhowto/plot_extract_lfps
     build_pipeline_with_dicts
     physical_units
+    ../forhowto/plot_raw_data_quality_metrics
     unsigned_to_signed
     ../forhowto/plot_working_with_tetrodes
     analyze_neuropixels
