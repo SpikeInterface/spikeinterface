@@ -17,8 +17,12 @@ class RawDataQualityMetricsWidget(BaseWidget):
     ----------
     results : dict
         Metrics returned by ``spikeinterface.qualitycontrol.raw_data_quality_metrics``.
-    recordings_dict : dict
-        Recording dictionary returned by ``raw_data_quality_metrics(..., return_recordings_dict=True)``.
+    raw_ap : BaseRecording
+        Raw AP recording used to compute the metrics.
+    preprocessed_ap : BaseRecording
+        Preprocessed AP recording used to compute the metrics.
+    raw_lfp : BaseRecording | None, default: None
+        Raw LFP recording, required when the results include LFP metrics.
     segment_index : int, default: 0
         Segment to display.
     order_by_depth : bool, default: True
@@ -28,6 +32,9 @@ class RawDataQualityMetricsWidget(BaseWidget):
         Plotting backend. None uses the configured default, initially "matplotlib".
     show_channel_ids : bool, default: False
         Label up to eight channels on the y-axis of each heatmap.
+    share_color_limits : bool, default: True
+        Share color limits across recordings for the displayed segment.
+        RMS uses a linear scale and PSD uses a separate logarithmic scale.
     **backend_kwargs : dict
         Additional keyword arguments for the plotting backend, such as ``figsize``.
     """
@@ -35,11 +42,14 @@ class RawDataQualityMetricsWidget(BaseWidget):
     def __init__(
         self,
         results,
-        recordings_dict,
+        raw_ap,
+        preprocessed_ap,
+        raw_lfp=None,
         segment_index=0,
         order_by_depth=True,
         backend=None,
         show_channel_ids=False,
+        share_color_limits=True,
         **backend_kwargs,
     ):
 
@@ -49,9 +59,12 @@ class RawDataQualityMetricsWidget(BaseWidget):
             "raw_lfp": "LFP",
         }
 
+        recordings = {"raw_ap": raw_ap, "preprocessed_ap": preprocessed_ap, "raw_lfp": raw_lfp}
         recording_data = {}
         for recording_name, summary in results["chunked_results"].items():
-            recording = recordings_dict[recording_name]
+            recording = recordings[recording_name]
+            if recording is None:
+                raise ValueError(f"Results include {recording_name} metrics. Supply the corresponding recording.")
             channel_indices = np.arange(recording.get_num_channels())
             if order_by_depth and recording.has_channel_location():
                 channel_indices, _ = order_channels_by_depth(recording)
@@ -80,12 +93,14 @@ class RawDataQualityMetricsWidget(BaseWidget):
                 channel_ids=channel_ids,
             )
 
-        data_plot = dict(recording_data=recording_data, show_channel_ids=show_channel_ids)
+        data_plot = dict(
+            recording_data=recording_data, show_channel_ids=show_channel_ids, share_color_limits=share_color_limits
+        )
         BaseWidget.__init__(self, data_plot, backend=backend, **backend_kwargs)
 
     def plot_matplotlib(self, data_plot, **backend_kwargs):
 
-        from matplotlib.colors import LogNorm
+        from matplotlib.colors import LogNorm, Normalize
         from spikeinterface.widgets.utils_matplotlib import make_mpl_figure
 
         num_recordings = len(data_plot["recording_data"])
@@ -96,6 +111,23 @@ class RawDataQualityMetricsWidget(BaseWidget):
 
         self.figure, self.axes, self.ax = make_mpl_figure(**backend_kwargs)
         self.axes = np.asarray(self.axes).reshape(2, num_recordings)
+
+        rms_norm = None
+        psd_norm = None
+        if data_plot["share_color_limits"]:
+            recordings = data_plot["recording_data"].values()
+            rms_arrays = [rec["rms"] for rec in recordings if rec["rms"] is not None]
+            if rms_arrays:
+                rms_norm = Normalize(
+                    vmin=min(rms.min() for rms in rms_arrays),
+                    vmax=max(rms.max() for rms in rms_arrays),
+                )
+
+            psd_arrays = [rec["psd"] for rec in recordings]
+            vmax = max(psd.max() for psd in psd_arrays)
+            if vmax > 0:
+                vmin = min(psd.min(where=psd > 0, initial=np.inf) for psd in psd_arrays)
+                psd_norm = LogNorm(vmin=vmin, vmax=vmax)
 
         for column_index, (recording_name, recording_data) in enumerate(data_plot["recording_data"].items()):
             rms_axis, psd_axis = self.axes[:, column_index]
@@ -121,7 +153,7 @@ class RawDataQualityMetricsWidget(BaseWidget):
                     fontsize=10,
                 )
 
-                rms_image = self._plot_map(rms_axis, recording_data["times"], recording_data["rms"])
+                rms_image = self._plot_map(rms_axis, recording_data["times"], recording_data["rms"], norm=rms_norm)
                 rms_axis.set_xlabel("Time (s)")
                 self.figure.colorbar(rms_image, ax=rms_axis, label="RMS (µV)")
 
@@ -132,10 +164,11 @@ class RawDataQualityMetricsWidget(BaseWidget):
 
             # Zero power cannot be shown on a log scale; keep all-zero data linear.
             psd = recording_data["psd"]
-            norm = None
-            if np.any(psd > 0):
-                psd = np.ma.masked_less_equal(psd, 0)
+            norm = psd_norm
+            if norm is None and np.any(psd > 0):
                 norm = LogNorm()
+            if norm is not None:
+                psd = np.ma.masked_less_equal(psd, 0)
 
             psd_image = self._plot_map(psd_axis, recording_data["freqs"], psd, norm=norm)
             psd_axis.set_xlabel("Frequency (Hz)")

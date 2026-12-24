@@ -257,6 +257,12 @@ spikeinterface.metrics
     .. autofunction:: get_default_spiketrain_metrics_params
 
 
+spikeinterface.qualitycontrol
+-----------------------------
+.. automodule:: spikeinterface.qualitycontrol
+
+    .. autofunction:: raw_data_quality_metrics
+
 spikeinterface.sorters
 ----------------------
 .. automodule:: spikeinterface.sorters

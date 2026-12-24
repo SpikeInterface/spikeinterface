@@ -19,7 +19,6 @@ def raw_data_quality_metrics(
     rolling_rms_window_size_s: float = 3.0,
     compute_rolling_rms_for: str | tuple = ("raw_ap", "preprocessed_ap"),
     verbose: bool = False,
-    return_recordings_dict: bool = False,
     folder: Path | str | None = None,
     **job_kwargs,
 ):
@@ -65,8 +64,6 @@ def raw_data_quality_metrics(
         Use "all" to include all available recordings or an empty tuple to skip rolling RMS.
     verbose : bool, default: False
         Whether to print the progress of the quality metric computation.
-    return_recordings_dict : bool, default: False
-        If True, return (results, recordings) for plotting. Otherwise return only results.
     folder : Path | str | None, default: None
         If provided, write one RMS summary CSV per recording and segment using
         :func:`write_rms_summary_csvs`. Existing files with matching names are overwritten.
@@ -79,9 +76,6 @@ def raw_data_quality_metrics(
     -------
     results : dict
         A dictionary with keys ``"chunked_results"`` and ``"rolling_rms"``, described below.
-    recordings : dict, optional
-        Only returned when ``return_recordings_dict=True``.
-        Recordings used for computation, keyed by recording name.
 
     Notes
     -----
@@ -119,10 +113,8 @@ def raw_data_quality_metrics(
 
     Examples
     --------
-    >>> results, recordings_dict = raw_data_quality_metrics(
-    ...     raw_ap, preprocessed_ap, folder="quality_metrics", return_recordings_dict=True
-    ... )
-    >>> widget = plot_raw_data_quality_metrics(results, recordings_dict, show_channel_ids=True)
+    >>> results = raw_data_quality_metrics(raw_ap, preprocessed_ap, folder="quality_metrics")
+    >>> widget = plot_raw_data_quality_metrics(results, raw_ap, preprocessed_ap, show_channel_ids=True)
 
     References
     ----------
@@ -181,8 +173,6 @@ def raw_data_quality_metrics(
     if folder is not None:
         write_rms_summary_csvs(folder, results)
 
-    if return_recordings_dict:
-        return results, recordings
     return results
 
 
@@ -198,8 +188,8 @@ def _get_job_kwargs(job_kwargs, chunk_size_s, rolling_rms_window_size_s):
     chunk_keys = {"chunk_size", "chunk_duration", "chunk_memory", "total_memory"}
     if chunk_keys.intersection(job_kwargs):
         raise ValueError(
-            f"Raw data quality metrics sets the chunk size internally. Do not include"
-            f"and of {chunk_keys} in the `job_kwargs`."
+            "Raw data quality metrics sets the chunk size internally. "
+            f"Do not include any of {sorted(chunk_keys)} in the `job_kwargs`."
         )
 
     sparse_job_kwargs = fix_job_kwargs(
