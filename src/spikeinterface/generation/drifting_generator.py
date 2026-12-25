@@ -19,6 +19,8 @@ from spikeinterface.core.generate import (
     synthesize_amplitude_factor,
     _ensure_unit_params,
 )
+
+from spikeinterface.core.generate import InjectTemplatesRecording, setup_inject_templates_recording
 from .drift_tools import (
     generate_drifting_templates_synthetic,
     make_linear_displacement,
@@ -425,6 +427,7 @@ def generate_drifting_recording(
     amplitude_factor: np.ndarray | None = None,
     extra_outputs=False,
     seed=None,
+    static_only=False,
 ):
     """
     Generated two synthetic recordings: one static and one drifting but with same
@@ -471,6 +474,8 @@ def generate_drifting_recording(
         Return optionally a dict with more variables.
     seed : None or int
         A unique seed for all steps.
+    static_only : bool, default False
+        If True, only generate the static recording and return it.
 
     Returns
     -------
@@ -530,35 +535,39 @@ def generate_drifting_recording(
     else:
         assert len(unit_locations) == num_units, "We should have num_units unit locations"
 
-    if displacement_data is None:
-        (
-            unit_displacements,
-            displacement_vectors,
-            displacement_unit_factor,
-            displacement_sampling_frequency,
-            displacements_steps,
-        ) = generate_displacement_vector(
-            duration, unit_locations[:, :2], seed=seed, **generate_displacement_vector_kwargs
-        )
-    else:
-        (
-            unit_displacements,
-            displacement_vectors,
-            displacement_unit_factor,
-            displacement_sampling_frequency,
-            displacements_steps,
-        ) = displacement_data
+    if not static_only:
+        if displacement_data is None:
+            (
+                unit_displacements,
+                displacement_vectors,
+                displacement_unit_factor,
+                displacement_sampling_frequency,
+                displacements_steps,
+            ) = generate_displacement_vector(
+                duration, unit_locations[:, :2], seed=seed, **generate_displacement_vector_kwargs
+            )
+        else:
+            (
+                unit_displacements,
+                displacement_vectors,
+                displacement_unit_factor,
+                displacement_sampling_frequency,
+                displacements_steps,
+            ) = displacement_data
 
     # unit_params need to be fixed before the displacement steps
     generate_templates_kwargs = fix_generate_templates_kwargs(generate_templates_kwargs, num_units, seed)
 
     # generate templates
     drifting_templates, static_templates = generate_drifting_templates_synthetic(
-        probe, unit_locations, displacements_steps, sampling_frequency, generate_templates_kwargs, seed
+        probe, unit_locations, displacements_steps, sampling_frequency, generate_templates_kwargs, seed, static_only
     )
+
+    sorting.set_property("gt_unit_locations", unit_locations)
 
     distances = np.linalg.norm(unit_locations[:, np.newaxis, :2] - channel_locations[np.newaxis, :, :], axis=2)
     max_channel_index = np.argmin(distances, axis=1)
+    sorting.set_property("max_channel_index", max_channel_index)
 
     if noise is None:
         noise = generate_noise(
@@ -584,39 +593,46 @@ def generate_drifting_recording(
         seed=seed,
     )
 
-    static_recording = InjectDriftingTemplatesRecording(
+    static_recording = InjectTemplatesRecording(
         sorting=sorting,
         parent_recording=noise,
-        drifting_templates=drifting_templates,
-        displacement_vectors=[np.zeros_like(displacement_vectors)],
-        displacement_sampling_frequency=displacement_sampling_frequency,
-        displacement_unit_factor=np.zeros_like(displacement_unit_factor),
+        templates=static_templates.templates_array,
+        nbefore=static_templates.nbefore,
         num_samples=[int(duration * sampling_frequency)],
         amplitude_factor=amplitude_factor,
     )
 
-    drifting_recording = InjectDriftingTemplatesRecording(
-        sorting=sorting,
-        parent_recording=noise,
-        drifting_templates=drifting_templates,
-        displacement_vectors=[displacement_vectors],
-        displacement_sampling_frequency=displacement_sampling_frequency,
-        displacement_unit_factor=displacement_unit_factor,
-        num_samples=[int(duration * sampling_frequency)],
-        amplitude_factor=amplitude_factor,
-    )
+    static_recording.name = "StaticGroundTruthRecording"
+    sorting.name = "GroundTruthSorting"
+    setup_inject_templates_recording(static_recording, probe)
+
+    if not static_only:
+        drifting_recording = InjectDriftingTemplatesRecording(
+            sorting=sorting,
+            parent_recording=noise,
+            drifting_templates=drifting_templates,
+            displacement_vectors=[displacement_vectors],
+            displacement_sampling_frequency=displacement_sampling_frequency,
+            displacement_unit_factor=displacement_unit_factor,
+            num_samples=[int(duration * sampling_frequency)],
+            amplitude_factor=amplitude_factor,
+        )
+        drifting_recording.name = "DriftingGroundTruthRecording"
+    else:
+        drifting_recording = None
 
     if extra_outputs:
         extra_infos = dict(
-            displacement_vectors=displacement_vectors,
-            displacement_sampling_frequency=displacement_sampling_frequency,
             unit_locations=unit_locations,
-            displacement_unit_factor=displacement_unit_factor,
-            unit_displacements=unit_displacements,
             templates=static_templates,
-            drifting_templates=drifting_templates,
             generate_templates_kwargs=generate_templates_kwargs,
         )
+        if not static_only:
+            extra_infos["displacement_vectors"] = displacement_vectors
+            extra_infos["displacement_sampling_frequency"] = displacement_sampling_frequency
+            extra_infos["displacement_unit_factor"] = displacement_unit_factor
+            extra_infos["drifting_templates"] = drifting_templates
+            extra_infos["unit_displacements"] = unit_displacements
         return static_recording, drifting_recording, sorting, extra_infos
     else:
         return static_recording, drifting_recording, sorting
