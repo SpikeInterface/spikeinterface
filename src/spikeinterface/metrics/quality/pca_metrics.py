@@ -21,6 +21,7 @@ def _mahalanobis_metrics_function(sorting_analyzer, unit_ids, tmp_data, **metric
 
     # Use pre-computed PCA data
     pca_data_per_unit = tmp_data["pca_data_per_unit"]
+    n_spikes_all_units = tmp_data["n_spikes_all_units"]
 
     isolation_distance_dict = {}
     l_ratio_dict = {}
@@ -30,7 +31,7 @@ def _mahalanobis_metrics_function(sorting_analyzer, unit_ids, tmp_data, **metric
         labels = pca_data_per_unit[unit_id]["labels"]
 
         try:
-            isolation_distance, l_ratio = mahalanobis_metrics(pcs_flat, labels, unit_id)
+            isolation_distance, l_ratio = mahalanobis_metrics(pcs_flat, labels, unit_id, n_spikes_all_units)
         except Exception:
             isolation_distance = np.nan
             l_ratio = np.nan
@@ -350,18 +351,28 @@ pca_metrics_list = [
 
 #################################################################
 # Code from spikemetrics
-def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
+def mahalanobis_metrics(all_pcs, all_labels, this_unit_id, n_spikes_all_units=None):
     """
     Calculate isolation distance and L-ratio (metrics computed from Mahalanobis distance).
+
+    Both are defined on all spikes. When `all_pcs` holds only a sample of each unit's spikes, as a sorting analyzer's
+    PCs usually do, pass `n_spikes_all_units` to estimate the values on all spikes: each sampled spike of another unit
+    is weighted by that unit's total spikes over its sampled spikes, and the squared distances are scaled because
+    this unit's covariance comes from its sampled spikes only.
 
     Parameters
     ----------
     all_pcs : 2d array
-        The PCs for all spikes, organized as [num_spikes, PCs].
+        The PCs of this unit's spikes and of the units it is compared with, organized as [num_spikes, PCs].
+        Usually a sample of each unit's spikes rather than all of them.
     all_labels : 1d array
-        The cluster labels for all spikes. Must have length of number of spikes.
+        The cluster labels for the spikes in `all_pcs`.
     this_unit_id : int
         The ID for the unit to calculate these metrics for.
+    n_spikes_all_units : dict | None, default: None
+        Dictionary of the form ``{<unit_id>: <n_spikes>}`` with each unit's total number of spikes in the sorting,
+        for when `all_pcs` holds only a sample of them. Must include every unit in `all_labels`.
+        If None, `all_pcs` is taken to hold all spikes.
 
     Returns
     -------
@@ -370,6 +381,8 @@ def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
         where it is undefined.
     l_ratio : float
         L-ratio for this unit.
+
+    Both are NaN when only some of the unit's spikes are sampled and they number p + 2 or fewer, too few to correct for.
 
     References
     ----------
@@ -380,6 +393,7 @@ def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
 
     pcs_for_this_unit = all_pcs[all_labels == this_unit_id]
     pcs_for_other_units = all_pcs[all_labels != this_unit_id]
+    labels_for_other_units = all_labels[all_labels != this_unit_id]
 
     mean_value = np.mean(pcs_for_this_unit, 0, keepdims=True)
 
@@ -389,20 +403,44 @@ def mahalanobis_metrics(all_pcs, all_labels, this_unit_id):
         # case of singular matrix
         return np.nan, np.nan
 
-    mahalanobis_other = np.sort(scipy.spatial.distance.cdist(mean_value, pcs_for_other_units, "mahalanobis", VI=VI)[0])
+    mahalanobis_other = scipy.spatial.distance.cdist(mean_value, pcs_for_other_units, "mahalanobis", VI=VI)[0]
 
     # number of spikes
-    num_spikes_self = pcs_for_this_unit.shape[0]
-    num_spikes_other = pcs_for_other_units.shape[0]
-    n = min(num_spikes_self, num_spikes_other)
+    num_sampled_self = pcs_for_this_unit.shape[0]
+    if n_spikes_all_units is None:
+        num_spikes_self = num_sampled_self
+        weights = np.ones(len(labels_for_other_units))
+    else:
+        num_spikes_self = n_spikes_all_units[this_unit_id]
+        # weight each sampled spike of another unit by that unit's total spikes over its sampled spikes
+        # (e.g. 100 for a unit with 50,000 spikes, 500 of them sampled)
+        other_ids, other_index, num_sampled_other = np.unique(
+            labels_for_other_units, return_inverse=True, return_counts=True
+        )
+        weights = (np.array([n_spikes_all_units[unit_id] for unit_id in other_ids]) / num_sampled_other)[other_index]
+    num_spikes_other = np.sum(weights)
+    n = min(num_sampled_self, pcs_for_other_units.shape[0])
 
     if n >= 2:
         dof = pcs_for_this_unit.shape[1]  # number of features
-        l_ratio = np.sum(1 - scipy.stats.chi2.cdf(pow(mahalanobis_other, 2), dof)) / num_spikes_self
+        distances_squared = pow(mahalanobis_other, 2)
+        if num_sampled_self < num_spikes_self:
+            m, N, p = num_sampled_self, num_spikes_self, dof
+            if m <= p + 2:
+                return np.nan, np.nan
+            # a covariance estimated from m spikes inflates D² by (m - 1) / (m - p - 2) on average. Replace the
+            # inflation from the m sampled spikes with the one from all N spikes, which the value on all spikes has too.
+            distances_squared *= (m - p - 2) / (m - 1) * (N - 1) / (N - p - 2)
+        l_ratio = np.sum(weights * (1 - scipy.stats.chi2.cdf(distances_squared, dof))) / num_spikes_self
         # undefined when the unit has more spikes than the other units together
-        isolation_distance = pow(mahalanobis_other[n - 1], 2) if num_spikes_self <= num_spikes_other else np.nan
-        # if math.isnan(l_ratio):
-        #     print("NaN detected", mahalanobis_other, VI)
+        if num_spikes_self <= num_spikes_other:
+            order = np.argsort(distances_squared)
+            # the nearest other spikes that add up to the unit's spike count (less half a spike, so that
+            # rounding in the weights cannot skip one)
+            nearest = np.searchsorted(np.cumsum(weights[order]), num_spikes_self - 0.5)
+            isolation_distance = distances_squared[order[nearest]]
+        else:
+            isolation_distance = np.nan
     else:
         l_ratio = np.nan
         isolation_distance = np.nan

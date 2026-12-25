@@ -253,6 +253,20 @@ def test_mahalanobis_metrics():
     assert np.isnan(isolation_distance3) and np.isfinite(l_ratio3)
     assert np.isfinite(mahalanobis_metrics(all_pcs3, all_labels3, 1)[0])
 
+    # from a sample of the spikes, with the units' spike counts, both estimate their values on all spikes
+    all_pcs4, all_labels4 = create_ground_truth_pc_distributions([1, -1.5], [2000, 50000])
+    n_spikes = {0: 2000, 1: 50000}
+    on_all_spikes = mahalanobis_metrics(all_pcs4, all_labels4, 0)
+    assert mahalanobis_metrics(all_pcs4, all_labels4, 0, n_spikes) == on_all_spikes
+    rng = np.random.default_rng(0)
+    sampled = np.concatenate([rng.choice(np.flatnonzero(all_labels4 == unit), 500, replace=False) for unit in (0, 1)])
+    assert np.allclose(
+        mahalanobis_metrics(all_pcs4[sampled], all_labels4[sampled], 0, n_spikes), on_all_spikes, rtol=0.1
+    )
+    # too few sampled spikes of the unit to correct its covariance for: 5 = p + 2
+    too_few = np.concatenate([sampled[:5], sampled[500:]])
+    assert np.all(np.isnan(mahalanobis_metrics(all_pcs4[too_few], all_labels4[too_few], 0, n_spikes)))
+
 
 def test_d_prime_metrics():
     all_pcs1, all_labels1 = create_ground_truth_pc_distributions([1, -1], [1000, 1000])
