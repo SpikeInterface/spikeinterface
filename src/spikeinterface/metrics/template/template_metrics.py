@@ -40,7 +40,8 @@ class ComputeTemplateMetrics(BaseMetricExtension):
         * waveform_widths
         * waveform_baseline_flatness
 
-    Optionally, the following multi-channel metrics can be computed (when include_multi_channel_metrics=True):
+    Optionally, when ``metric_names`` is None, multi-channel metrics are auto-included for probes with at least
+    64 channels, or can be requested explicitly in ``metric_names``:
         * velocity_fits
         * exp_decay
         * spread
@@ -58,8 +59,8 @@ class ComputeTemplateMetrics(BaseMetricExtension):
         Default parameters can be obtained with: `si.metrics.template_metrics.get_default_template_metrics_params()`
     upsampling_factor : int, default: 10
         The upsampling factor to upsample the templates
-    include_multi_channel_metrics : bool, default: False
-        Whether to compute multi-channel metrics
+    include_multi_channel_metrics : bool or None, default: None
+        Deprecated. Pass multi-channel metric names in ``metric_names`` instead.
     min_thresh_detect_peaks_troughs : float, default: 0.3
         Minimum prominence threshold as a fraction of the template's absolute max value
     edge_exclusion_ms : float, default: 0.09
@@ -72,7 +73,7 @@ class ComputeTemplateMetrics(BaseMetricExtension):
 
     Notes
     -----
-    If any multi-channel metric is in the metric_names or include_multi_channel_metrics is True, sparsity must be None,
+    If any multi-channel metric is in ``metric_names``, sparsity must be None,
     so that one metric value will be computed per unit.
     For multi-channel metrics, 3D channel locations are not supported. By default, the depth direction is "y".
     """
@@ -185,31 +186,40 @@ class ComputeTemplateMetrics(BaseMetricExtension):
         # common extension kwargs
         template_operator="average",
         upsampling_factor=10,
-        include_multi_channel_metrics=False,
+        include_multi_channel_metrics=None,
         depth_direction="y",
         min_thresh_detect_peaks_troughs=0.3,
         edge_exclusion_ms=0.09,
         min_peak_trough_distance_ratio=0.2,
         min_extremum_distance_samples=3,
     ):
-        # Auto-detect if multi-channel metrics should be included based on number of channels
-        num_channels = self.sorting_analyzer.get_num_channels()
-        if not include_multi_channel_metrics and num_channels >= MIN_CHANNELS_FOR_MULTI_CHANNEL_METRICS:
-            include_multi_channel_metrics = True
+        if include_multi_channel_metrics is not None:
+            warnings.warn(
+                "'include_multi_channel_metrics' is deprecated and will be removed in version 0.109.0. "
+                "Specify multi-channel metrics explicitly via 'metric_names' instead.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
-        # Validate channel locations if multi-channel metrics are to be computed
-        if include_multi_channel_metrics or (
-            metric_names is not None and any([m in get_multi_channel_template_metric_names() for m in metric_names])
-        ):
-            if self.sorting_analyzer.get_channel_locations().shape[1] == 3:
-                warnings.warn(
-                    "Multi-channel metrics assume 2D channel locations. We will assume the first two dimensions are the physically relevant ones"
-                )
+        multi_channel_metric_names = get_multi_channel_template_metric_names()
+        num_channels = self.sorting_analyzer.get_num_channels()
 
         if metric_names is None:
             metric_names = get_single_channel_template_metric_names()
-        if include_multi_channel_metrics:
-            metric_names += get_multi_channel_template_metric_names()
+            if include_multi_channel_metrics is True or (
+                include_multi_channel_metrics is None and num_channels >= MIN_CHANNELS_FOR_MULTI_CHANNEL_METRICS
+            ):
+                metric_names = metric_names + multi_channel_metric_names
+        else:
+            metric_names = list(metric_names)
+            if include_multi_channel_metrics is True:
+                metric_names = metric_names + [m for m in multi_channel_metric_names if m not in metric_names]
+
+        has_multi_channel_metrics = any(m in multi_channel_metric_names for m in metric_names)
+        if has_multi_channel_metrics and self.sorting_analyzer.get_channel_locations().shape[1] == 3:
+            warnings.warn(
+                "Multi-channel metrics assume 2D channel locations. We will assume the first two dimensions are the physically relevant ones"
+            )
 
         return super()._set_params(
             metric_names=metric_names,
@@ -232,7 +242,7 @@ class ComputeTemplateMetrics(BaseMetricExtension):
         import pandas as pd
         from scipy.signal import resample_poly
 
-        # compute main_channel_templates and multi_channel_templates (if include_multi_channel_metrics is True)
+        # compute main_channel_templates and multi_channel_templates (if any multi-channel metric is requested)
         tmp_data = {}
 
         if unit_ids is None:
@@ -249,8 +259,8 @@ class ComputeTemplateMetrics(BaseMetricExtension):
             sampling_frequency_up = sampling_frequency
         tmp_data["sampling_frequency"] = sampling_frequency_up
 
-        include_multi_channel_metrics = self.params.get("include_multi_channel_metrics") or any(
-            m in get_multi_channel_template_metric_names() for m in self.params["metrics_to_compute"]
+        include_multi_channel_metrics = bool(self.params.get("include_multi_channel_metrics")) or any(
+            m in get_multi_channel_template_metric_names() for m in self.params["metric_names"]
         )
 
         extremum_channel_indices = sorting_analyzer.get_main_channels(outputs="index", with_dict=True)

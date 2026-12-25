@@ -26,12 +26,14 @@ You can compute extra information about the sorting using the ``compute`` method
 
 .. code::
 
+        from spikeinterface.metrics import get_template_metric_list
+
         sorting_analyzer.compute({
             "unit_locations": {},
             "correlograms": {},
             "template_similarity": {},
             "isi_histograms": {},
-            "template_metrics": {"include_multi_channel_metrics": True},
+            "template_metrics": {"metric_names": get_template_metric_list()},
             "quality_metrics": {},
         })
 
@@ -56,6 +58,7 @@ Note that if you have access to the raw recording, you can attach it to the anal
 .. code::
 
         from spikeinterface.extractors import read_kilosort_as_analyzer
+        from spikeinterface.metrics import get_template_metric_list
         import spikeinterface.extractors as se
         import spikeinterface.extractors as spre
 
@@ -73,7 +76,7 @@ Note that if you have access to the raw recording, you can attach it to the anal
             "correlograms": {},
             "template_similarity": {},
             "isi_histograms": {},
-            "template_metrics": {"include_multi_channel_metrics": True},
+            "template_metrics": {"metric_names": get_template_metric_list()},
             "quality_metrics": {},
         })
 
