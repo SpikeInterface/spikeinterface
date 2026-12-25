@@ -67,13 +67,21 @@ class LocalizeGridConvolution(LocalizeBase):
         fs = self.recording.get_sampling_frequency()
 
         if prototype is None:
+            if peak_sign == "both":
+                raise ValueError("peak_sign should be 'neg' or 'pos' if no prototype is provided")
             time_axis = np.arange(-self.nbefore, self.nafter) * 1000 / fs
             self.prototype = np.exp(-(time_axis**2) / (2 * (sigma_ms**2)))
             if self.peak_sign == "neg":
                 self.prototype *= -1
         else:
+            if peak_sign == "neg":
+                assert prototype[self.nbefore] < 0, "Prototype should have a negative peak"
+                peak_sign = "pos"
+            elif peak_sign == "pos":
+                assert prototype[self.nbefore] > 0, "Prototype should have a positive peak"
             self.prototype = prototype
 
+        self.prototype_peak_sign = np.sign(prototype[self.nbefore])
         self.prototype = self.prototype[:, np.newaxis]
 
         (
@@ -95,6 +103,7 @@ class LocalizeGridConvolution(LocalizeBase):
             dict(
                 radius_um=self.radius_um,
                 prototype=self.prototype,
+                prototype_peak_sign=self.prototype_peak_sign,
                 template_positions=self.template_positions,
                 nearest_template_mask=self.nearest_template_mask,
                 weights=self.weights,
@@ -114,7 +123,6 @@ class LocalizeGridConvolution(LocalizeBase):
             (idx,) = np.nonzero(peaks["channel_index"] == main_chan)
             num_spikes = len(idx)
             nearest_mask = self.nearest_template_mask[main_chan, :]
-
             num_templates = np.sum(nearest_mask)
             channel_mask = np.sum(self.weights_sparsity_mask[:, :, nearest_mask], axis=(0, 2)) > 0
             if self.sparse_waveforms:
@@ -124,7 +132,13 @@ class LocalizeGridConvolution(LocalizeBase):
             wf = self.get_sparse_waveform(waveforms[idx], np.flatnonzero(channel_mask), main_chan)
 
             sub_w = self.weights[:, channel_mask, :][:, :, nearest_mask]
-            global_products = (wf * self.prototype).sum(axis=1)
+
+            if self.peak_sign == "both":
+                peaks_signs = np.sign(peaks[idx]["amplitude"]) * self.prototype_peak_sign
+                peaks_signs = peaks_signs[:, np.newaxis, np.newaxis]
+                global_products = (wf * self.prototype * peaks_signs).sum(axis=1)
+            else:
+                global_products = (wf * self.prototype).sum(axis=1)
 
             dot_products = np.zeros((nb_weights, num_spikes, num_templates), dtype=np.float32)
             for count in range(nb_weights):
