@@ -9,7 +9,7 @@ from spikeinterface.core.analyzer_extension_core import BaseMetricExtension
 from spikeinterface.core.sorting_tools import cast_periods_to_unit_period_dtype
 
 from .misc_metrics import misc_metrics_list
-from .pca_metrics import pca_metrics_list
+from .pca_metrics import pca_metrics_list, _PCAUnitAndNeighbors
 
 
 class ComputeQualityMetrics(BaseMetricExtension):
@@ -195,19 +195,7 @@ class ComputeQualityMetrics(BaseMetricExtension):
         if pca_ext is None:
             return tmp_data
 
-        target_unit_ids = sorting_analyzer.unit_ids if unit_ids is None else unit_ids
         context_unit_ids = sorting_analyzer.unit_ids
-
-        # Unit-level PCA metrics require neighboring units as comparison data, even when
-        # only a subset of metric rows is being recomputed after a merge or split.
-        dense_projections, spike_unit_indices = pca_ext.get_some_projections(
-            channel_ids=None, unit_ids=context_unit_ids
-        )
-        all_labels = sorting_analyzer.sorting.unit_ids[spike_unit_indices]
-
-        # Get extremum channels for neighbor selection in sparse mode
-
-        main_channels = sorting_analyzer.get_main_channels(outputs="id", with_dict=True)
 
         # Pre-compute spike counts and firing rates if advanced NN metrics are requested
         advanced_nn_metrics = ["nn_advanced"]  # Our grouped advanced NN metric
@@ -215,38 +203,10 @@ class ComputeQualityMetrics(BaseMetricExtension):
             tmp_data["n_spikes_all_units"] = compute_num_spikes(sorting_analyzer, unit_ids=context_unit_ids)
             tmp_data["fr_all_units"] = compute_firing_rates(sorting_analyzer, unit_ids=context_unit_ids)
 
-        # Pre-compute per-unit PCA data and neighbor information
-        pca_data_per_unit = {}
-        for unit_id in target_unit_ids:
-            # Determine neighbor units based on sparsity
-            if sorting_analyzer.is_sparse():
-                neighbor_channel_ids = sorting_analyzer.sparsity.unit_id_to_channel_ids[unit_id]
-                neighbor_unit_ids = [
-                    other_unit for other_unit in context_unit_ids if main_channels[other_unit] in neighbor_channel_ids
-                ]
-                neighbor_channel_indices = sorting_analyzer.channel_ids_to_indices(neighbor_channel_ids)
-            else:
-                neighbor_channel_ids = sorting_analyzer.channel_ids
-                neighbor_unit_ids = context_unit_ids
-                neighbor_channel_indices = sorting_analyzer.channel_ids_to_indices(neighbor_channel_ids)
-
-            # Filter projections to neighbor units
-            labels = all_labels[np.isin(all_labels, neighbor_unit_ids)]
-            if pca_ext.params["mode"] == "concatenated":
-                pcs = dense_projections[np.isin(all_labels, neighbor_unit_ids)]
-            else:
-                pcs = dense_projections[np.isin(all_labels, neighbor_unit_ids)][:, :, neighbor_channel_indices]
-            pcs_flat = pcs.reshape(pcs.shape[0], -1)
-
-            pca_data_per_unit[unit_id] = {
-                "pcs_flat": pcs_flat,
-                "labels": labels,
-                "neighbor_unit_ids": neighbor_unit_ids,
-                "neighbor_channel_ids": neighbor_channel_ids,
-                "neighbor_channel_indices": neighbor_channel_indices,
-            }
-
-        tmp_data["pca_data_per_unit"] = pca_data_per_unit
+        # PCA data of each unit and its neighbors, built for one unit at a time. Unit-level PCA metrics require
+        # neighboring units as comparison data, even when only a subset of metric rows is being recomputed after a merge
+        # or split.
+        tmp_data["pca_unit_and_neighbors"] = _PCAUnitAndNeighbors(sorting_analyzer)
 
         return tmp_data
 
