@@ -29,6 +29,9 @@ class ComputeQualityMetrics(BaseMetricExtension):
         If True, PC metrics computation is skipped.
     delete_existing_metrics : bool, default: False
         If True, any quality metrics attached to the `sorting_analyzer` are deleted. If False, any metrics which were previously calculated but are not included in `metric_names` are kept.
+    seed : None
+        Deprecated, has no effect, and will be removed in version 0.108.0. Metrics that draw random numbers take
+        their own `seed` in `metric_params`. If the user does not provide one, they pick their own and save it in `metric_params`.
 
     Returns
     -------
@@ -135,6 +138,12 @@ class ComputeQualityMetrics(BaseMetricExtension):
         if "peak_sign" in self.params:
             del self.params["peak_sign"]
 
+        # The extension-level seed is deprecated. Up to 0.103 it seeded only nn_isolation and nn_noise_overlap,
+        # so it is passed on to nn_advanced when those were computed. From 0.104 no metric read it, so it is dropped.
+        extension_seed = self.params.pop("seed", None)
+        if extension_seed is not None and len(nn_computed) > 0:
+            self.params["metric_params"].setdefault("nn_advanced", {})["seed"] = extension_seed
+
     def _set_params(
         self,
         metric_names: list[str] | None = None,
@@ -157,6 +166,14 @@ class ComputeQualityMetrics(BaseMetricExtension):
             pc_metric_names = [m.metric_name for m in pca_metrics_list]
             metric_names = [m for m in metric_names if m not in pc_metric_names]
 
+        if seed is not None:
+            warnings.warn(
+                "`seed` is deprecated, has no effect, and will be removed in 0.108.0. Give a metric its own seed in "
+                "`metric_params`, e.g. `metric_params={'nn_advanced': {'seed': 0}}`.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
         if use_valid_periods:
             valid_periods = self.sorting_analyzer.get_extension("valid_unit_periods").get_data(outputs="numpy")
             if periods is not None:
@@ -172,7 +189,6 @@ class ComputeQualityMetrics(BaseMetricExtension):
             metrics_to_compute=metrics_to_compute,
             use_valid_periods=use_valid_periods,
             periods=periods,
-            seed=seed,
             skip_pc_metrics=skip_pc_metrics,
         )
 
