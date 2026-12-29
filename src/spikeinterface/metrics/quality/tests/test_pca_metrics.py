@@ -2,7 +2,9 @@ import pytest
 import warnings
 import numpy as np
 
+from spikeinterface.core import create_sorting_analyzer, generate_ground_truth_recording
 from spikeinterface.metrics import compute_quality_metrics, get_quality_pca_metric_list
+from spikeinterface.metrics.quality.pca_metrics import nearest_neighbors_noise_overlap
 
 
 def test_compute_pc_metrics_multi_processing(small_sorting_analyzer, tmp_path):
@@ -116,6 +118,28 @@ def test_compute_pc_metrics_lazy_loading(small_sorting_analyzer, tmp_path):
     )
     reloaded = load_sorting_analyzer(tmp_path / "analyzer_lazy", format="auto", lazy=True)
     assert not reloaded.has_extension("quality_metrics")
+
+
+def test_nearest_neighbors_noise_overlap_sparse():
+    """
+    nn_noise_overlap must be the same for a dense and a sparse analyzer when both use the same channels.
+    """
+    recording, sorting = generate_ground_truth_recording(durations=[10.0], num_channels=32, num_units=4, seed=0)
+
+    noise_overlaps = {}
+    for sparse in (False, True):
+        sorting_analyzer = create_sorting_analyzer(
+            sorting, recording, sparse=sparse, sparsity_kwargs=dict(method="radius", radius_um=100)
+        )
+        sorting_analyzer.compute("random_spikes", seed=0)
+        sorting_analyzer.compute("waveforms")
+        sorting_analyzer.compute("templates", operators=["average", "median"])
+        noise_overlaps[sparse] = [
+            nearest_neighbors_noise_overlap(sorting_analyzer, unit_id, max_spikes=50, radius_um=100, seed=0)
+            for unit_id in sorting_analyzer.unit_ids
+        ]
+
+    np.testing.assert_allclose(noise_overlaps[True], noise_overlaps[False])
 
 
 if __name__ == "__main__":
