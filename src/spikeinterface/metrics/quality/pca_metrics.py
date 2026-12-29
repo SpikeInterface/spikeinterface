@@ -885,13 +885,13 @@ def nearest_neighbors_noise_overlap(
         # median_waveform = sorting_analyzer.get_template(unit_id=this_unit_id, mode="median")
         all_templates = templates_ext.get_data(operator="median")
         this_unit_index = sorting_analyzer.sorting.id_to_index(this_unit_id)
-        median_waveform = all_templates[this_unit_index, :, :]
+        # templates are always dense, even if sorting_analyzer is sparse
+        median_waveform = all_templates[this_unit_index][:, sparsity.unit_id_to_channel_indices[this_unit_id]]
 
-        # in case sorting_analyzer is sparse, waveforms and templates are already sparse
+        # in case sorting_analyzer is sparse, waveforms are already sparse
         if not sorting_analyzer.is_sparse():
             # @alessio : this next line is suspicious because the waveforms is already sparse no ? Am i wrong ?
             waveforms = waveforms[:, :, sparsity.unit_id_to_channel_indices[this_unit_id]]
-            median_waveform = median_waveform[:, sparsity.unit_id_to_channel_indices[this_unit_id]]
 
         tmax, chmax = np.unravel_index(np.argmax(np.abs(median_waveform)), median_waveform.shape)
         weights = [noise_clip[tmax, chmax] for noise_clip in noise_cluster]
