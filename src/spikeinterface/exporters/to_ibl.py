@@ -38,6 +38,7 @@ def export_to_ibl_gui(
         The window length in seconds for the RMS calculation (on the LFP data).
     welch_win_length_samples: int, default: 2^14
         The window length in samples for the Welch spectral density computation (on the LFP data).
+        If it is longer than the chunks, the chunk length is used as window and the chunks are zero-padded.
     psd_chunk_duration_s: float, default: 1
         The chunk duration in seconds for the spectral density calculation (on the LFP data).
     psd_num_chunks: int, default: 100
@@ -216,21 +217,26 @@ def export_to_ibl_gui(
         # Get spectral density on a snippet of LFP data
         if verbose:
             print("Computing LFP PSD")
-        lfp_sample_data = get_random_data_chunks(
+        lfp_chunks = get_random_data_chunks(
             lfp_recording,
             num_chunks_per_segment=psd_num_chunks,
             chunk_duration=f"{psd_chunk_duration_s}s",
             return_in_uV=True,
-            concatenated=True,
+            concatenated=False,
         )
-        psd = np.zeros((welch_win_length_samples // 2 + 1, lfp_sample_data.shape[1]), dtype=np.float32)
-        for i_channel in range(lfp_sample_data.shape[1]):
-            freqs, Pxx = welch(
-                lfp_sample_data[:, i_channel],
+        # The chunks are not contiguous, so compute the PSD of each chunk separately and average them.
+        # Chunks shorter than the Welch window are zero-padded, to always get the same frequencies.
+        psd = np.zeros((welch_win_length_samples // 2 + 1, lfp_recording.get_num_channels()), dtype=np.float64)
+        for lfp_chunk in lfp_chunks:
+            freqs, chunk_psd = welch(
+                lfp_chunk,
                 fs=lfp_recording.sampling_frequency,
-                nperseg=welch_win_length_samples,
+                nperseg=min(welch_win_length_samples, lfp_chunk.shape[0]),
+                nfft=welch_win_length_samples,
+                axis=0,
             )
-            psd[:, i_channel] = Pxx
+            psd += chunk_psd
+        psd = (psd / len(lfp_chunks)).astype(np.float32)
         freqs = freqs.astype(np.float32)
         np.save(output_folder / "_iblqc_ephysSpectralDensityLF.power.npy", psd)
         np.save(output_folder / "_iblqc_ephysSpectralDensityLF.freqs.npy", freqs)
