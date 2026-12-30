@@ -34,7 +34,7 @@ def analyse_residual(
 
     residual = make_residual_recording(analyzer)
 
-    peaks = detect_peaks(residual, **detect_peaks_kwargs, **job_kwargs)
+    peaks = detect_peaks(residual, method_kwargs=detect_peaks_kwargs, job_kwargs=job_kwargs)
 
     return residual, peaks
 
