@@ -2,7 +2,9 @@
 Utils functions to launch several sorter on several recording in parallel or not.
 """
 
+import base64
 import os
+import pickle
 import stat
 import subprocess
 import sys
@@ -172,6 +174,12 @@ def run_sorter_jobs(job_list, engine="loop", engine_kwargs=None, return_output=F
 
         for i, kwargs in enumerate(job_list):
             script_name = tmp_script_folder / f"si_script_{i}.py"
+            # the recording is pickled inside the script: the repr of its dict is not always valid python, and
+            # a file in tmp_script_folder may not be visible from the compute node
+            recording = kwargs["recording"]
+            assert recording.check_serializability("pickle"), "The recording is not serializable with pickle"
+            recording_dict = recording.to_dict(include_annotations=True, include_properties=True)
+            recording_pickle = base64.b64encode(pickle.dumps(recording_dict))
             with open(script_name, "w") as f:
                 kwargs_txt = ""
                 for k, v in kwargs.items():
@@ -181,17 +189,15 @@ def run_sorter_jobs(job_list, engine="loop", engine_kwargs=None, return_output=F
                         kwargs_txt += "recording=None"
                     else:
                         if isinstance(v, str):
-                            kwargs_txt += f'{k}="{v}"'
+                            kwargs_txt += f"{k}={v!r}"
                         elif isinstance(v, Path):
-                            kwargs_txt += f'{k}="{str(v.absolute())}"'
+                            kwargs_txt += f"{k}={str(v.absolute())!r}"
                         else:
                             kwargs_txt += f"{k}={v}"
                     kwargs_txt += ",\n"
 
-                # recording_dict = task_args[1]
-                recording_dict = kwargs["recording"].to_dict()
                 slurm_script = _slurm_script.format(
-                    python=sys.executable, recording_dict=recording_dict, kwargs_txt=kwargs_txt
+                    python=sys.executable, recording_pickle=recording_pickle, kwargs_txt=kwargs_txt
                 )
                 f.write(slurm_script)
                 os.fchmod(f.fileno(), mode=stat.S_IRWXU)
@@ -211,16 +217,16 @@ def run_sorter_jobs(job_list, engine="loop", engine_kwargs=None, return_output=F
 
 
 _slurm_script = """#! {python}
+import base64
+import pickle
 from numpy import array
 from spikeinterface import load
 from spikeinterface.sorters import run_sorter
 
-rec_dict = {recording_dict}
-
 kwargs = dict(
 {kwargs_txt}
 )
-kwargs['recording'] = load(rec_dict)
+kwargs['recording'] = load(pickle.loads(base64.b64decode({recording_pickle})))
 
 run_sorter(**kwargs)
 """

@@ -1,3 +1,4 @@
+import runpy
 import sys
 import shutil
 import tempfile
@@ -5,7 +6,10 @@ import time
 import pytest
 from pathlib import Path
 from platform import system
-from spikeinterface import generate_ground_truth_recording
+
+import numpy as np
+from spikeinterface import generate_ground_truth_recording, generate_recording
+from spikeinterface.preprocessing import bandpass_filter
 from spikeinterface.sorters import run_sorter_jobs, run_sorter_by_property
 
 # no need to have many
@@ -198,6 +202,26 @@ def test_run_sorter_jobs_slurm_kwargs(mocker, tmp_path, job_list):
     )
     tmp_script_folder = Path(tempfile.gettempdir()) / "spikeinterface_slurm_"
     assert str(tmp_script_folder) in mock_subprocess_run.call_args_list[-1].args[0][5]
+
+
+@pytest.mark.skipif(system() != "Linux", reason="Assumes we are on Linux to run SLURM")
+def test_run_sorter_jobs_slurm_script(mocker, tmp_path):
+    """
+    Execute the generated script, with `sbatch` and `run_sorter()` mocked, to check the arguments given to `run_sorter()`.
+    """
+    mocker.patch("spikeinterface.sorters.launcher.subprocess.run")
+    mock_run_sorter = mocker.patch("spikeinterface.sorters.run_sorter")
+
+    recording = generate_recording(num_channels=4, durations=[1.0], seed=0)
+    recording = bandpass_filter(recording)
+    job = dict(sorter_name="simple", recording=recording, folder=tmp_path / "out", some_param='a "quoted" \\ string')
+    run_sorter_jobs([job], engine="slurm", engine_kwargs={"tmp_script_folder": tmp_path})
+    runpy.run_path(str(tmp_path / "si_script_0.py"))
+
+    kwargs = mock_run_sorter.call_args.kwargs
+    np.testing.assert_array_equal(kwargs["recording"].get_traces(), recording.get_traces())
+    assert kwargs["folder"] == str(tmp_path / "out")
+    assert kwargs["some_param"] == job["some_param"]
 
 
 def test_run_sorter_by_property(create_cache_folder):
