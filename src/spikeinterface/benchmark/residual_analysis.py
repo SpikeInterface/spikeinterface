@@ -56,6 +56,9 @@ def make_residual_recording(analyzer):
     templates = analyzer.get_extension("templates").get_templates(outputs="Templates")
     neg_templates_array = templates.templates_array.copy()
     neg_templates_array *= -1
+    if templates.is_in_uV and analyzer.recording.has_scaleable_traces():
+        # the traces of the parent recording are in raw units
+        neg_templates_array = neg_templates_array / analyzer.recording.get_channel_gains()
 
     amplitude_factor = analyzer.get_extension("amplitude_scalings").get_data()
 
