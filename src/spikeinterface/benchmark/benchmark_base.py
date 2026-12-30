@@ -148,6 +148,7 @@ class BenchmarkStudy:
                     else:
                         sparse = True
                         sparsity = None
+                        main_channel_indices = None
 
                     analyzer = create_sorting_analyzer(
                         gt_sorting,

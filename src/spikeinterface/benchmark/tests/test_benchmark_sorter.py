@@ -1,4 +1,5 @@
 import shutil
+import numpy as np
 import pytest
 from pathlib import Path
 
@@ -277,6 +278,26 @@ def test_SorterStudy(create_simple_study):
     count_units = study.get_count_units()
     assert count_units is not None
     # print(count_units)
+
+
+def test_create_without_gt_unit_locations(tmp_path):
+    rec0, gt_sorting0 = generate_ground_truth_recording(num_channels=32, num_units=4, durations=[10.0], seed=0)
+    rec1, gt_sorting1 = generate_ground_truth_recording(num_channels=32, num_units=4, durations=[10.0], seed=5)
+    expected = np.argmin(
+        np.linalg.norm(
+            gt_sorting1.get_property("gt_unit_locations")[:, None, :2] - rec1.get_channel_locations()[None], axis=2
+        ),
+        axis=1,
+    )
+    gt_sorting1.delete_property("gt_unit_locations")
+    datasets = {"with_locations": (rec0, gt_sorting0), "without_locations": (rec1, gt_sorting1)}
+    cases = {key: {"label": key, "dataset": key, "params": {"sorter_name": "simple"}} for key in datasets}
+
+    # the main channels of the second dataset must not be the ones of the first dataset
+    study = SorterStudy.create(tmp_path / "study", datasets=datasets, cases=cases)
+    main_channel_locations = rec1.get_channel_locations()[study.analyzers["without_locations"].main_channel_indices]
+    distances = np.linalg.norm(main_channel_locations - rec1.get_channel_locations()[expected], axis=1)
+    assert np.all(distances < 50.0)
 
 
 def test_get_grouped_keys_mapping(create_complex_study):
