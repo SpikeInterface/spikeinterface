@@ -180,6 +180,69 @@ def test_interpolation_time_bins_kept_when_rebuilt(tmp_path):
         check_recordings_equal(rec_corrected, load(tmp_path / f"rec_{i}.json"))
 
 
+def test_interpolate_motion_uses_stored_time_bin_centers():
+    """InterpolateMotionRecordingSegment must forward stored time bin centers to interpolate_motion_on_traces.
+
+    Without passing interpolation_time_bin_centers_s, interpolate_motion_on_traces recomputes centers
+    as midpoints of edges, which shifts the first and last bins of Motion.temporal_bins_s (whose edges
+    clamp at the outer bin centers) and ignores user-supplied non-midpoint centers.
+    """
+    fs = 100.0
+    n_samples = 500
+    n_chans = 10
+    # Linear spatial ramp: any vertical shift produces a proportional change in interpolated values.
+    traces = np.tile(np.arange(n_chans, dtype="float32") * 10.0, (n_samples, 1))
+    locs = np.column_stack([np.zeros(n_chans), np.arange(n_chans) * 10.0])
+    rec = NumpyRecording(traces, sampling_frequency=fs)
+    rec.set_dummy_probe_from_locations(locs)
+    times = rec.get_times()
+
+    centers = np.array([0.5, 1.5, 2.5, 3.5, 4.5])
+    displacement = np.linspace(0.0, 40.0, len(centers))[:, None]
+    motion = Motion([displacement], [centers], np.array([45.0]), direction="y")
+
+    # Case 1: default Motion time bins (first/last edges clamp at 0.5 s and 4.5 s, so midpoints
+    # would evaluate at 0.75 s and 4.25 s instead of 0.5 s and 4.5 s).
+    rec_default = interpolate_motion(rec, motion, border_mode="force_extrapolate", sigma_um=20.0, p=2)
+    expected_default = interpolate_motion_on_traces(
+        traces,
+        times,
+        locs,
+        motion,
+        segment_index=0,
+        interpolation_time_bin_centers_s=motion.temporal_bins_s[0],
+        interpolation_time_bin_edges_s=motion.temporal_bin_edges_s[0],
+        spatial_interpolation_method="kriging",
+        spatial_interpolation_kwargs=dict(sigma_um=20.0, p=2, force_extrapolate=True),
+    )
+    np.testing.assert_allclose(rec_default.get_traces(), expected_default, rtol=1e-5, atol=1e-5)
+
+    # Case 2: explicit non-midpoint centers alongside edges must be honored, not overwritten by midpoints.
+    custom_edges = np.array([0.0, 2.0, 5.0])
+    custom_centers = np.array([0.5, 4.5])
+    rec_custom = interpolate_motion(
+        rec,
+        motion,
+        border_mode="force_extrapolate",
+        sigma_um=20.0,
+        p=2,
+        interpolation_time_bin_centers_s=[custom_centers],
+        interpolation_time_bin_edges_s=[custom_edges],
+    )
+    expected_custom = interpolate_motion_on_traces(
+        traces,
+        times,
+        locs,
+        motion,
+        segment_index=0,
+        interpolation_time_bin_centers_s=custom_centers,
+        interpolation_time_bin_edges_s=custom_edges,
+        spatial_interpolation_method="kriging",
+        spatial_interpolation_kwargs=dict(sigma_um=20.0, p=2, force_extrapolate=True),
+    )
+    np.testing.assert_allclose(rec_custom.get_traces(), expected_custom, rtol=1e-5, atol=1e-5)
+
+
 def test_cross_band_interpolation():
     """Simple version of using LFP to interpolate AP data
 
