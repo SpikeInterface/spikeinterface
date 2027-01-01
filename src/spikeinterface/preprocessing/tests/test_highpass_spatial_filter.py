@@ -123,6 +123,43 @@ def test_highpass_spatial_filter_with_dead_channels():
     assert result.shape == traces.shape
 
 
+def test_highpass_spatial_filter_agc_epsilon_matches_depth_order():
+    """Reordering channels before highpass_spatial_filter must not change filtered traces.
+
+    When channels are not already sorted by depth, HighPassSpatialFilterSegment sorts
+    traces by ``order_f`` before calling ``agc()``, so ``epsilon_values_for_agc`` must
+    be reordered with ``order_f`` as well.
+    """
+    rng = np.random.default_rng(0)
+    num_channels = 32
+    num_samples = 6000
+    # Strongly varying per-channel scales so misaligned AGC epsilons are clearly visible.
+    scales = np.geomspace(1.0, 1000.0, num_channels).astype(np.float32)
+    traces_sorted = (rng.normal(0, 1.0, size=(num_samples, num_channels)) * scales).astype(np.float32)
+    rms_sorted = np.sqrt(np.mean(traces_sorted**2, axis=0))
+
+    locations_sorted = np.column_stack([np.zeros(num_channels), np.arange(num_channels) * 20.0])
+    rec_sorted = NumpyRecording(traces_list=[traces_sorted], sampling_frequency=30000.0)
+    rec_sorted.set_dummy_probe_from_locations(locations_sorted)
+
+    # Same physical channels in a non-symmetric shuffled order (forces non-None order_f
+    # with order_f != order_r, catching any confusion between forward and reverse order).
+    perm = rng.permutation(num_channels)
+    inv_perm = np.argsort(perm)
+    assert not np.array_equal(perm, inv_perm)
+    rec_permuted = NumpyRecording(traces_list=[traces_sorted[:, perm]], sampling_frequency=30000.0)
+    rec_permuted.set_dummy_probe_from_locations(locations_sorted[perm])
+
+    out_sorted = spre.highpass_spatial_filter(
+        rec_sorted, n_channel_pad=2, epsilon=0.5, rms_values=rms_sorted
+    ).get_traces()
+    out_permuted = spre.highpass_spatial_filter(
+        rec_permuted, n_channel_pad=2, epsilon=0.5, rms_values=rms_sorted[perm]
+    ).get_traces()
+
+    np.testing.assert_allclose(out_permuted[:, inv_perm], out_sorted, rtol=1e-5, atol=1e-5)
+
+
 @pytest.mark.parametrize("dtype", [np.int16, np.float32, np.float64])
 def test_dtype_stability(dtype):
     """

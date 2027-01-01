@@ -208,6 +208,8 @@ class HighPassSpatialFilterSegment(BasePreprocessorSegment):
         self.sos_filter = sos_filter
         self.dtype = dtype
         self.epsilon_values_for_agc = epsilon * np.array(rms_values)
+        if self.order_f is not None:
+            self.epsilon_values_for_agc = self.epsilon_values_for_agc[self.order_f]
 
     def get_traces(self, start_frame, end_frame, channel_indices):
         if channel_indices is None:
