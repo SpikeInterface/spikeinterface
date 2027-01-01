@@ -525,6 +525,7 @@ class InterpolateMotionRecordingSegment(BasePreprocessorSegment):
             channel_inds=self.channel_inds,
             spatial_interpolation_method=self.spatial_interpolation_method,
             spatial_interpolation_kwargs=self.spatial_interpolation_kwargs,
+            interpolation_time_bin_centers_s=self.interpolation_time_bin_centers_s,
             interpolation_time_bin_edges_s=self.interpolation_time_bin_edges_s,
         )
 
